@@ -232,10 +232,12 @@ const FORMAT_ALIASES: Record<string, string[]> = {
   json: ["api (soda)", "json", "geojson"],
   geojson: ["geojson"],
   shapefile: ["zip", "shapefile"],
+  shp: ["zip", "shapefile"],
   kml: ["kml"],
   api: ["api (soda)", "arcgis geoservices rest api"],
   arcgis: ["arcgis geoservices rest api"],
   xlsx: ["xlsx", "excel", "microsoft excel"],
+  excel: ["xlsx", "excel", "microsoft excel"],
   geopackage: ["gpkg", "geopackage"],
   pdf: ["application/pdf", "pdf"],
 };
@@ -453,6 +455,10 @@ export function searchDatasets(a: SearchArgs) {
   }
   if (a.format) {
     const al = FORMAT_ALIASES[a.format.toLowerCase()] ?? [a.format.toLowerCase()];
+    // A format no alias names and no dataset carries is refused, so a typo never reads as
+    // "no datasets in that format" (bench loop 3).
+    if (!FORMAT_ALIASES[a.format.toLowerCase()] && !d.prepare("SELECT 1 FROM datasets d, json_each(d.formats) f WHERE lower(json_extract(f.value, '$.format')) = ? LIMIT 1").get(al[0]))
+      return { error: `'${echo(a.format)}' is not a format in the index. Use one of: ${Object.keys(FORMAT_ALIASES).join(", ")}` };
     where.push(`EXISTS (SELECT 1 FROM json_each(d.formats) f WHERE lower(json_extract(f.value, '$.format')) IN (${al.map(() => "?").join(",")}))`);
     params.push(...al);
   }
@@ -947,6 +953,8 @@ export function whatsNew(since: string, portal?: string, limit = 50) {
   let pw = "";
   let uw = "";
   let failed: { portal_id: string; portal: string; harvest_status: string; last_tried: string | null; catalog_as_of: string | null }[] = [];
+  let stale: { portal_id: string; portal: string; harvest_status: string; catalog_as_of: string | null }[] = [];
+  let readBefore: { total: number; n: number | null } = { total: 0, n: 0 };
   if (portal) {
     // The check also reads p.entity (as search_datasets' filter does), so it never says "no
     // datasets" for a government whose portal the index does hold.
@@ -964,6 +972,17 @@ export function whatsNew(since: string, portal?: string, limit = 50) {
         `SELECT p.id AS portal_id, p.name AS portal, p.harvest_status AS harvest_status, p.last_harvested AS last_tried, (SELECT MAX(x.last_seen) FROM datasets x WHERE x.portal_id = p.id) AS catalog_as_of FROM portals p WHERE ${fp.sql} AND p.harvest_status IS NOT NULL AND p.harvest_status NOT IN ('ok', 'partial') ORDER BY p.id`
       )
       .all(...fp.params) as typeof failed;
+    // A portal read fine but before `since`, or read only in part, cannot show what changed
+    // after that either (bench loop 3).
+    stale = d
+      .prepare(
+        `SELECT p.id AS portal_id, p.name AS portal, p.harvest_status AS harvest_status, p.last_harvested AS catalog_as_of FROM portals p WHERE ${fp.sql} AND p.harvest_status IN ('ok', 'partial') AND (p.harvest_status = 'partial' OR p.last_harvested IS NULL OR p.last_harvested < ?) ORDER BY p.id`
+      )
+      .all(...fp.params, since) as typeof stale;
+  } else {
+    readBefore = d
+      .prepare("SELECT COUNT(*) AS total, SUM(harvest_status NOT IN ('ok', 'partial') OR last_harvested IS NULL OR last_harvested < ?) AS n FROM portals WHERE harvest_status IS NOT NULL")
+      .get(since) as typeof readBefore;
   }
   const counts = d.prepare(`SELECT c.change, COUNT(*) AS n FROM changes c JOIN portals p ON p.id = c.portal_id WHERE c.at >= ?${pw} GROUP BY c.change`).all(...params);
   const rows = d
@@ -990,13 +1009,29 @@ export function whatsNew(since: string, portal?: string, limit = 50) {
         `The last harvest of ${f.portal} (${f.portal_id}) ${f.harvest_status === "failed" ? "failed" : `failed (status ${f.harvest_status})`}${f.last_tried ? ` on ${f.last_tried.slice(0, 10)}` : ""}; its catalog in the index was last read ${f.catalog_as_of ? f.catalog_as_of.slice(0, 10) : "at an unknown date"}, so changes on it after that cannot be seen here. An empty list for it does not mean nothing changed.`
     )
     .join(" ");
+  const staleNote = [
+    ...stale.map((f) => {
+      const day = f.catalog_as_of ? f.catalog_as_of.slice(0, 10) : "an unknown date";
+      const before = !f.catalog_as_of || f.catalog_as_of < since;
+      return f.harvest_status === "partial"
+        ? `The last harvest of ${f.portal} (${f.portal_id}), on ${day}, was partial: part of its catalog could not be read, so changes there cannot be seen here${before ? `, nor any change after ${day}` : ""}. An empty list for it does not mean nothing changed.`
+        : `The catalog of ${f.portal} (${f.portal_id}) was last read on ${day}, before ${since.slice(0, 10)}, so changes on it after that cannot be seen here. An empty list for it does not mean nothing changed.`;
+    }),
+    readBefore.n
+      ? `${readBefore.n} of ${readBefore.total} harvested portals ${readBefore.n === 1 ? "was" : "were"} last read before ${since.slice(0, 10)}; changes on them after their last read cannot be seen here (registry_info lists each portal's date).`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const warn = [failedNote, staleNote].filter(Boolean).join(" ");
   const showing = cut.length
     ? `Showing the newest: ${cut.join(", ")}. Raise limit (up to 200), use a later since date, or filter by portal for the rest.`
     : "Both lists are complete.";
   return markCounted({
     since,
-    showing: failedNote ? `${failedNote} ${showing}` : showing,
+    showing: warn ? `${warn} ${showing}` : showing,
     ...(failed.length ? { harvest_failed: failed } : {}),
+    ...(stale.length ? { catalog_not_current: stale } : {}),
     data_updated_total: updatedTotal,
     index_changes: counts,
     index_change_detail: rows,

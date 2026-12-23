@@ -41,6 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with an empty query still lists every source there.
 - **A portal name is matched without its spaces.** `OpenData Buffalo`, the name its catalog
   citation prints, was refused as unknown; it now finds Open Data Buffalo (`city-of-buffalo`).
+- **`whats_new` says what it cannot see on a portal read partly or before `since`.** The loop 2
+  fix warned only when a portal's last harvest failed. A portal whose last harvest was partial,
+  or whose catalog was last read before `since`, still answered "Both lists are complete." with
+  nothing listed. `showing` now says what cannot be seen and `catalog_not_current` lists the
+  portal; a portal read after `since` answers as before. Without a `portal`, `showing` counts the
+  harvested portals last read before `since`.
+- **`search_datasets` refuses a `format` it does not know.** `not-a-format` answered 0 matches,
+  like a real empty result. A value that is not a listed format and that no dataset carries now
+  returns an error listing the valid ones; `excel` and `shp` are read as `xlsx` and `shapefile`.
 
 ## [0.4.0] — 2026-11-19
 
