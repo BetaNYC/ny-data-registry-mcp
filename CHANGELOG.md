@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **`export.uri` is gone from `search_datasets`'s JSON.** With the home folder hidden it read
+  `file://~/…`, which is not a valid address (RFC 8089 reads `~` as a host). `export.path` names
+  the file; the MCP `resource_link` still carries the real `file://` address. **How to update:**
+  open the file from the `resource_link`, or read `export.path`.
+- `about_data`'s output schema declares `portal_catalogs`, and its `note` says the portal
+  catalogs behind an index tool are there, so a client that reads `structuredContent` by its
+  schema no longer sees only BetaNYC's own sources for `search_datasets`.
+- The hand-kept list's entry in `DATA-SOURCES.json` says that each entry names where it was found
+  (often a State list) and whether a person has checked it, and lists `get_dataset_columns`.
+
+### Fixed
+
+- **An unknown `portal` no longer reads as "no datasets".** In `search_datasets`, `list_topics`
+  and `whats_new`, a `portal` no registry row matches returns an error saying it is not known,
+  where it returned zero counts (and, in `whats_new`, "Both lists are complete."). A registry
+  source with no datasets in the index returns its own error naming the source and pointing to
+  `how_to_query`.
+- **Dates that do not exist are refused.** `whats_new` (`since`) and `search_datasets`
+  (`updated_since`) accepted `2026-02-30` and `2026-13-45` and answered with counts; they now
+  refuse them in the same words as `whats_changed`. A time after the date still works.
+- **`list_topics` reads `portal` as `search_datasets` and `whats_new` do.** A registry_id now
+  counts every data site of that government: `oti` left out NYC Open Data (its name does not
+  contain "oti") and showed 0 housing datasets, and the State ITS registry_id was refused as
+  holding no datasets.
+- **`whats_new` says when a portal's last harvest failed.** For such a portal it answered "Both
+  lists are complete." with nothing listed. `showing` now says the harvest failed and when its
+  catalog was last read, and `harvest_failed` lists the portal.
+- **`find_sources` with a `place` needs the query to match.** A place used to stand in for the
+  query, so a nonsense query listed every source in that place. Rows must now match both; a place
+  with an empty query still lists every source there.
+- **A portal name is matched without its spaces.** `OpenData Buffalo`, the name its catalog
+  citation prints, was refused as unknown; it now finds Open Data Buffalo (`city-of-buffalo`).
+- **`whats_new` says what it cannot see on a portal read partly or before `since`.** The loop 2
+  fix warned only when a portal's last harvest failed. A portal whose last harvest was partial,
+  or whose catalog was last read before `since`, still answered "Both lists are complete." with
+  nothing listed. `showing` now says what cannot be seen and `catalog_not_current` lists the
+  portal; a portal read after `since` answers as before. Without a `portal`, `showing` counts the
+  harvested portals last read before `since`.
+- **`search_datasets` refuses a `format` it does not know.** `not-a-format` answered 0 matches,
+  like a real empty result. A value that is not a listed format and that no dataset carries now
+  returns an error listing the valid ones; `excel` and `shp` are read as `xlsx` and `shapefile`.
+
 ## [0.4.0] — 2026-11-19
 
 Dataset search matches every word of the query.

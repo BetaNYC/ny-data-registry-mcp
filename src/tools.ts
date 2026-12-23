@@ -235,7 +235,7 @@ const DOMAIN_TOOLS = [
       "One call gives the whole answer. total_matches is the true number of matching datasets. When they all fit, the reply lists them. When they do not, the reply counts every match by portal (auto_grouped: true; top titles when room; groups_size_note says what was cut), lists the best-ranked rows that fit, and writes every match to a CSV (export.path, export.rows; also a resource_link). " +
       "Use group_by to summarize by entity, county or platform_family instead. " +
       "Rows are compact (id, name, portal, type, update date, link, formats); detail: 'full' adds description, API endpoint, views, column count and, for Socrata, the domain + 4x4 to hand to the `socrata` MCP. " +
-      `Replies aim for about ${Math.round(RESPONSE_BUDGET_BYTES / 1000)} KB. Each reply also lists registry portals the index does not search, so no result is not proof that no data exists. ` +
+      `Replies aim for about ${Math.round(RESPONSE_BUDGET_BYTES / 1000)} KB. Each reply also lists registry portals the index does not search, so no result is not proof of no data. ` +
       "When the index is more than 14 days old (NY_DATA_INDEX_STALE_DAYS), the reply carries index_note saying so and how to update it.",
     inputSchema: {
       type: "object",
@@ -264,15 +264,15 @@ const DOMAIN_TOOLS = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { portal: { type: "string", description: "Count one portal only: source_id or part of a portal name" } },
+      properties: { portal: { type: "string", description: "source_id, registry_id or part of a portal name" } },
     },
   },
   {
     name: "get_dataset_columns",
     description:
-      "Column names, field names, types and descriptions for one dataset from the index, plus every distribution (format + URL), license, publisher, extent and per-field provenance (from the portal vs derived here). " +
+      "Column names, field names, types and descriptions for one dataset from the index, plus every distribution (format + URL), license, publisher, extent and per-field provenance (portal vs derived here). " +
       "With standard 'croissant' (read by AI and ML tools) or 'dcat-us' (DCAT-US 3.0, read by government catalogs and data.gov), returns the dataset's description in that standard instead, with which required fields the portal did not give. " +
-      "A license is never inferred: where the portal gives none, a terms page may be linked, labeled 'terms page, not a license'.",
+      "A license is never inferred; with none, a terms page may be linked, labeled 'terms page, not a license'.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -325,7 +325,20 @@ function withShortAboutData<T extends { inputSchema: any }>(t: T): T {
   if (!topic) return t;
   const description =
     "A source id, or any tool's name for the data behind it. Any case. Default: a short list of all sources; \"all\": each in full.";
-  return { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, topic: { ...topic, description } } } };
+  const out = (t as any).outputSchema;
+  // portal_catalogs, which this server's short about_data adds (aboutData below), declared so a
+  // client that reads structuredContent by its schema sees the catalogs too (bench loop 1). Kept
+  // to one line: the tool list has a size budget (tool-size.test.mjs).
+  const outputSchema = out?.properties
+    ? {
+        ...out,
+        properties: {
+          ...out.properties,
+          portal_catalogs: { type: "array" },
+        },
+      }
+    : out;
+  return { ...t, ...(outputSchema ? { outputSchema } : {}), inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, topic: { ...topic, description } } } };
 }
 
 export const TOOLS = annotateTools(
@@ -777,7 +790,13 @@ function aboutData(args: unknown) {
   }));
   return {
     content: [{ type: "text", text }],
-    structuredContent: { ...sc, sources: keep.map(([s]) => s), portal_catalogs, more: ABOUT_DATA_MORE },
+    structuredContent: {
+      ...sc,
+      sources: keep.map(([s]) => s),
+      portal_catalogs,
+      more: ABOUT_DATA_MORE,
+      note: [sc.note, `sources has BetaNYC's own ${keep.length} in full; the ${catalogs.length} portal catalogs behind '${sc.topic}' are in portal_catalogs, one line each.`].filter((x) => typeof x === "string" && x).join(" "),
+    },
   };
 }
 
@@ -818,6 +837,11 @@ export async function callTool(name: string, args: unknown) {
       }
       case "search_datasets": {
         const r = searchDatasets(parseToolArgs("search_datasets", args)) as Record<string, any>;
+        // The CSV's file:// address goes only in the resource_link, which the client opens. In the
+        // JSON, with the home folder hidden, it would read file://~/…, which is no address at all
+        // (RFC 8089 reads "~" as a host); export.path names the file there instead.
+        const fileUri: string | undefined = r.export?.uri;
+        if (r.export) delete r.export.uri;
         // The catalog of every portal with a match (rows, groups, total_matches and the export
         // count them all), the hand-kept list for its rows, and the coverage list the answer
         // carries (registry portals the index does not search); the coverage list alone when
@@ -825,10 +849,10 @@ export async function callTool(name: string, args: unknown) {
         const out = text(withSources(r, answerSources(r, { also: r.coverage ? [sourceFrom("coverage")] : [], whenEmpty: sourceFrom("coverage") })));
         // MCP resource_link content (spec 2025-06-18 and later, "Resource Links" under Tool Result).
         // The JSON text block above stays the answer; this lets a client open or attach the file.
-        if (r.export?.uri) {
+        if (fileUri) {
           (out.content as unknown[]).push({
             type: "resource_link",
-            uri: r.export.uri,
+            uri: fileUri,
             name: basename(r.export.path),
             title: `All ${r.export.rows} matches for '${r.query ?? r.topic?.name}' (CSV)`,
             description: `Every dataset matching '${r.query ?? r.topic?.name}', best-ranked first, one row each.`,

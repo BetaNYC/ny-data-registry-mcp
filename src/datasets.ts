@@ -2,6 +2,7 @@
  * Phase 2: answers from the harvested index.
  */
 import { echo } from "./echo.js";
+import { isRealDate } from "./betanyc-tools.js";
 import type { DatabaseSync } from "node:sqlite";
 import { statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -231,10 +232,12 @@ const FORMAT_ALIASES: Record<string, string[]> = {
   json: ["api (soda)", "json", "geojson"],
   geojson: ["geojson"],
   shapefile: ["zip", "shapefile"],
+  shp: ["zip", "shapefile"],
   kml: ["kml"],
   api: ["api (soda)", "arcgis geoservices rest api"],
   arcgis: ["arcgis geoservices rest api"],
   xlsx: ["xlsx", "excel", "microsoft excel"],
+  excel: ["xlsx", "excel", "microsoft excel"],
   geopackage: ["gpkg", "geopackage"],
   pdf: ["application/pdf", "pdf"],
 };
@@ -408,6 +411,7 @@ export function searchDatasets(a: SearchArgs) {
   if (!a.group_by && a.top_per_group !== undefined) throw new Error("top_per_group applies only with group_by");
   const query = a.query?.trim() ? a.query : undefined;
   if (!query && !a.topic) throw new Error("give a query, a topic, or both");
+  if (a.updated_since !== undefined && !realDatePrefix(a.updated_since)) throw new Error(dateError("updated_since"));
   const topic = a.topic ? topicArg(a.topic) : null;
   if (topic && !hasTopics(d)) throw new Error(NO_TOPICS_NOTE);
   const qx = query ? ftsQueries(query) : null;
@@ -436,6 +440,8 @@ export function searchDatasets(a: SearchArgs) {
   }
   if (a.portal) {
     const f = portalFilter(a.portal, "d.portal_id", ["p.name", "p.entity"]);
+    const why = portalNotIndexed(d, a.portal, f, "search its datasets");
+    if (why) return { error: why };
     where.push(f.sql);
     params.push(...f.params);
   }
@@ -449,6 +455,10 @@ export function searchDatasets(a: SearchArgs) {
   }
   if (a.format) {
     const al = FORMAT_ALIASES[a.format.toLowerCase()] ?? [a.format.toLowerCase()];
+    // A format no alias names and no dataset carries is refused, so a typo never reads as
+    // "no datasets in that format" (bench loop 3).
+    if (!FORMAT_ALIASES[a.format.toLowerCase()] && !d.prepare("SELECT 1 FROM datasets d, json_each(d.formats) f WHERE lower(json_extract(f.value, '$.format')) = ? LIMIT 1").get(al[0]))
+      return { error: `'${echo(a.format)}' is not a format in the index. Use one of: ${Object.keys(FORMAT_ALIASES).join(", ")}` };
     where.push(`EXISTS (SELECT 1 FROM json_each(d.formats) f WHERE lower(json_extract(f.value, '$.format')) IN (${al.map(() => "?").join(",")}))`);
     params.push(...al);
   }
@@ -938,15 +948,41 @@ export function findJoinable(ref: string, column?: string, limitPerKey = 10) {
 
 export function whatsNew(since: string, portal?: string, limit = 50) {
   const d = db();
-  if (!/^\d{4}-\d{2}-\d{2}/.test(since)) return { error: "since must be a date, YYYY-MM-DD, for example 2026-11-01" };
+  if (!realDatePrefix(since)) return { error: dateError("since") };
   const params: string[] = [since];
   let pw = "";
   let uw = "";
+  let failed: { portal_id: string; portal: string; harvest_status: string; last_tried: string | null; catalog_as_of: string | null }[] = [];
+  let stale: { portal_id: string; portal: string; harvest_status: string; catalog_as_of: string | null }[] = [];
+  let readBefore: { total: number; n: number | null } = { total: 0, n: 0 };
   if (portal) {
+    // The check also reads p.entity (as search_datasets' filter does), so it never says "no
+    // datasets" for a government whose portal the index does hold.
+    const why = portalNotIndexed(d, portal, portalFilter(portal, "d.portal_id", ["p.name", "p.entity"]), "say what changed on it");
+    if (why) return { error: why };
     const fc = portalFilter(portal, "c.portal_id", ["p.name"]);
     pw = ` AND ${fc.sql}`;
     uw = ` AND ${portalFilter(portal, "ds.portal_id", ["p.name"]).sql}`;
     params.push(...fc.params);
+    // A portal whose last harvest failed keeps its older catalog: no changes then means "could
+    // not look", not "nothing changed" (bench loop 2).
+    const fp = portalFilter(portal, "p.id", ["p.name"]);
+    failed = d
+      .prepare(
+        `SELECT p.id AS portal_id, p.name AS portal, p.harvest_status AS harvest_status, p.last_harvested AS last_tried, (SELECT MAX(x.last_seen) FROM datasets x WHERE x.portal_id = p.id) AS catalog_as_of FROM portals p WHERE ${fp.sql} AND p.harvest_status IS NOT NULL AND p.harvest_status NOT IN ('ok', 'partial') ORDER BY p.id`
+      )
+      .all(...fp.params) as typeof failed;
+    // A portal read fine but before `since`, or read only in part, cannot show what changed
+    // after that either (bench loop 3).
+    stale = d
+      .prepare(
+        `SELECT p.id AS portal_id, p.name AS portal, p.harvest_status AS harvest_status, p.last_harvested AS catalog_as_of FROM portals p WHERE ${fp.sql} AND p.harvest_status IN ('ok', 'partial') AND (p.harvest_status = 'partial' OR p.last_harvested IS NULL OR p.last_harvested < ?) ORDER BY p.id`
+      )
+      .all(...fp.params, since) as typeof stale;
+  } else {
+    readBefore = d
+      .prepare("SELECT COUNT(*) AS total, SUM(harvest_status NOT IN ('ok', 'partial') OR last_harvested IS NULL OR last_harvested < ?) AS n FROM portals WHERE harvest_status IS NOT NULL")
+      .get(since) as typeof readBefore;
   }
   const counts = d.prepare(`SELECT c.change, COUNT(*) AS n FROM changes c JOIN portals p ON p.id = c.portal_id WHERE c.at >= ?${pw} GROUP BY c.change`).all(...params);
   const rows = d
@@ -967,11 +1003,35 @@ export function whatsNew(since: string, portal?: string, limit = 50) {
     changesTotal > rows.length ? `index_change_detail ${rows.length} of ${changesTotal}` : "",
     updatedTotal > updated.length ? `data_updated_per_portal ${updated.length} of ${updatedTotal}` : "",
   ].filter(Boolean);
+  const failedNote = failed
+    .map(
+      (f) =>
+        `The last harvest of ${f.portal} (${f.portal_id}) ${f.harvest_status === "failed" ? "failed" : `failed (status ${f.harvest_status})`}${f.last_tried ? ` on ${f.last_tried.slice(0, 10)}` : ""}; its catalog in the index was last read ${f.catalog_as_of ? f.catalog_as_of.slice(0, 10) : "at an unknown date"}, so changes on it after that cannot be seen here. An empty list for it does not mean nothing changed.`
+    )
+    .join(" ");
+  const staleNote = [
+    ...stale.map((f) => {
+      const day = f.catalog_as_of ? f.catalog_as_of.slice(0, 10) : "an unknown date";
+      const before = !f.catalog_as_of || f.catalog_as_of < since;
+      return f.harvest_status === "partial"
+        ? `The last harvest of ${f.portal} (${f.portal_id}), on ${day}, was partial: part of its catalog could not be read, so changes there cannot be seen here${before ? `, nor any change after ${day}` : ""}. An empty list for it does not mean nothing changed.`
+        : `The catalog of ${f.portal} (${f.portal_id}) was last read on ${day}, before ${since.slice(0, 10)}, so changes on it after that cannot be seen here. An empty list for it does not mean nothing changed.`;
+    }),
+    readBefore.n
+      ? `${readBefore.n} of ${readBefore.total} harvested portals ${readBefore.n === 1 ? "was" : "were"} last read before ${since.slice(0, 10)}; changes on them after their last read cannot be seen here (registry_info lists each portal's date).`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const warn = [failedNote, staleNote].filter(Boolean).join(" ");
+  const showing = cut.length
+    ? `Showing the newest: ${cut.join(", ")}. Raise limit (up to 200), use a later since date, or filter by portal for the rest.`
+    : "Both lists are complete.";
   return markCounted({
     since,
-    showing: cut.length
-      ? `Showing the newest: ${cut.join(", ")}. Raise limit (up to 200), use a later since date, or filter by portal for the rest.`
-      : "Both lists are complete.",
+    showing: warn ? `${warn} ${showing}` : showing,
+    ...(failed.length ? { harvest_failed: failed } : {}),
+    ...(stale.length ? { catalog_not_current: stale } : {}),
     data_updated_total: updatedTotal,
     index_changes: counts,
     index_change_detail: rows,
@@ -991,8 +1051,50 @@ export function whatsNew(since: string, portal?: string, limit = 50) {
 export function portalFilter(portal: string, idCol: string, likeCols: string[]): { sql: string; params: string[] } {
   const ids = sourceIdsForRegistryId(portal);
   if (ids.length) return { sql: `(${idCol} = ? OR ${idCol} IN (${ids.map(() => "?").join(",")}))`, params: [portal, ...ids] };
-  return { sql: `(${idCol} = ? OR ${likeCols.map((c) => `${c} LIKE ?`).join(" OR ")})`, params: [portal, ...likeCols.map(() => `%${portal}%`)] };
+  // Spaces are ignored on both sides, so "OpenData Buffalo" (the name its catalog citation
+  // prints) finds "Open Data Buffalo" (the registry's name) as well as the exact spelling.
+  const like = `%${squeeze(portal) || portal}%`;
+  return { sql: `(${idCol} = ? OR ${likeCols.map((c) => `replace(${c}, ' ', '') LIKE ?`).join(" OR ")})`, params: [portal, ...likeCols.map(() => like)] };
 }
+
+const squeeze = (v: string) => v.replace(/\s+/g, "");
+
+/** A date argument: YYYY-MM-DD that is a real calendar day, optionally followed by a time. */
+function realDatePrefix(v: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(v) && isRealDate(v.slice(0, 10));
+}
+/** The same words whats_changed uses for a date that does not exist. */
+const dateError = (name: string) => `${name} must be a real date written YYYY-MM-DD, for example 2026-11-01.`;
+
+/**
+ * Why a `portal` filter cannot be answered, or null when it matches at least one dataset in the
+ * index (`f` is the filter's SQL over datasets d JOIN portals p). A value no registry row matches
+ * is an unknown portal; a registry source the index holds no datasets from is said to be so. Either
+ * way the answer is this sentence, never zero counts that read as "no datasets" (bench loop 1).
+ */
+export function portalNotIndexed(d: DatabaseSync, portal: string, f: { sql: string; params: string[] }, what: string): string | null {
+  if (d.prepare(`SELECT 1 FROM datasets d JOIN portals p ON p.id = d.portal_id WHERE ${f.sql} LIMIT 1`).get(...f.params)) return null;
+  const want = portal.trim();
+  const low = squeeze(want).toLowerCase() || want.toLowerCase();
+  const rids = new Set(sourceIdsForRegistryId(want));
+  const hits = low
+    ? registry().sources.filter(
+        (s) => s.source_id === want || rids.has(s.source_id) || [s.portal_name, s.entity].some((x) => typeof x === "string" && squeeze(x).toLowerCase().includes(low))
+      )
+    : [];
+  if (!hits.length) {
+    return `'${echo(want)}' is not a portal this server knows: no source_id, registry_id or portal name in the registry matches it. Use find_sources to look one up, or leave portal out.`;
+  }
+  const named = hits.slice(0, 3).map((s) => `${oneLineName(s)} (source_id ${s.source_id}, status ${s.status})`).join("; ");
+  const more = hits.length > 3 ? `; and ${hits.length - 3} more` : "";
+  return `'${echo(want)}' is in the registry (${named}${more}), but the index holds no datasets from it, so this cannot ${what}. The index searches harvested portal catalogs only; a source can be left out because it has no portal, is not harvested, or failed its last harvest. how_to_query with its source_id says how to reach its data.`;
+}
+const oneLineName = (s: Source) => {
+  const flat = (x: unknown) => (typeof x === "string" ? x.replace(/\s+/g, " ").trim() : "");
+  const entity = flat(s.entity);
+  const name = flat(s.portal_name);
+  return entity && name && name !== entity ? `${entity}: ${name}` : entity || name || s.source_id;
+};
 
 export function registryPortalIds(): string[] {
   return registry().sources.map((s) => s.source_id);
@@ -1035,8 +1137,13 @@ export function listTopics(a: { portal?: string } = {}) {
   const where = ["d.removed_at IS NULL"];
   const params: string[] = [];
   if (a.portal) {
-    where.push("(d.portal_id = ? OR p.name LIKE ? OR p.entity LIKE ?)");
-    params.push(a.portal, `%${a.portal}%`, `%${a.portal}%`);
+    // The same filter as search_datasets and whats_new, so a registry_id ('oti') counts every
+    // site of that government, not only those whose name happens to contain it (bench loop 2).
+    const f = portalFilter(a.portal, "d.portal_id", ["p.name", "p.entity"]);
+    const why = portalNotIndexed(d, a.portal, f, "count its topics");
+    if (why) return { error: why };
+    where.push(f.sql);
+    params.push(...f.params);
   }
   const w = where.join(" AND ");
   const counts = new Map(

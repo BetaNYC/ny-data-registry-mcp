@@ -191,20 +191,21 @@ export function findSources(args: FindArgs) {
     .filter((s) => !args.key_required || s.key_required === args.key_required)
     .map((s) => {
       const pm = place ? placeMatches(s, place) : null;
-      let score =
+      const words =
         fieldScore(s.entity, terms, 3) +
         fieldScore(s.portal_name, terms, 2) +
         fieldScore(s.notes, terms, 1) +
         fieldScore(s.evidence, terms, 0.5) +
         fieldScore(`${s.platform ?? ""} ${s.platform_family ?? ""} ${s.api_type ?? ""}`, terms, 1) +
         fieldScore(s.region, terms, 1);
-      if (place) score += pm === "direct" ? 6 : pm === "contains" ? 4 : pm === "covers" ? 2 : 0;
-      if (s.status === "live") score += 0.25;
-      if (s.tier === 1) score += 0.25;
-      return { s, score, pm };
+      const base = words + (s.status === "live" ? 0.25 : 0) + (s.tier === 1 ? 0.25 : 0);
+      const score = base + (place ? (pm === "direct" ? 6 : pm === "contains" ? 4 : pm === "covers" ? 2 : 0) : 0);
+      return { s, score, base, pm };
     })
     .filter((x) => (place ? x.pm !== null : true))
-    .filter((x) => x.score > (place ? 0 : 0.6) || terms.length === 0)
+    // A place narrows the query; it never stands in for it. With a query, a source must match
+    // its words as it would without a place (bench loop 2: a nonsense query listed every source).
+    .filter((x) => x.base > 0.6 || terms.length === 0)
     .sort((a, b) => b.score - a.score || a.s.tier - b.s.tier);
   return {
     query: args.query,
