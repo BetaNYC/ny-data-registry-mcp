@@ -75,3 +75,10 @@ test("a portal name written without its space is accepted", async () => {
   const l = body(await callTool("list_topics", { portal: "HealthData NY" }));
   assert.ok(l.datasets >= 1);
 });
+
+test("the place fix does not drop a weak match without a place", () => {
+  // The registry's evidence line alone names it: a small score, but a real match, kept as before.
+  const ids = findSources({ query: "crime", limit: 50 }).results.map((r) => r.source_id);
+  assert.ok(ids.includes("city-of-buffalo"), ids.join(","));
+  assert.ok(ids.includes("suffolk-county"), ids.join(","));
+});
