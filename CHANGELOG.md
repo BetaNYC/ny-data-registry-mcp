@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **`export.uri` is gone from `search_datasets`'s JSON.** With the home folder hidden it read
+  `file://~/…`, which is not a valid address (RFC 8089 reads `~` as a host). `export.path` names
+  the file; the MCP `resource_link` still carries the real `file://` address. **How to update:**
+  open the file from the `resource_link`, or read `export.path`.
+- `about_data`'s output schema declares `portal_catalogs`, and its `note` says the portal
+  catalogs behind an index tool are there, so a client that reads `structuredContent` by its
+  schema no longer sees only BetaNYC's own sources for `search_datasets`.
+- The hand-kept list's entry in `DATA-SOURCES.json` says that each entry names where it was found
+  (often a State list) and whether a person has checked it, and lists `get_dataset_columns`.
+
+### Fixed
+
+- **An unknown `portal` no longer reads as "no datasets".** In `search_datasets`, `list_topics`
+  and `whats_new`, a `portal` no registry row matches returns an error saying it is not known,
+  where it returned zero counts (and, in `whats_new`, "Both lists are complete."). A registry
+  source with no datasets in the index returns its own error naming the source and pointing to
+  `how_to_query`.
+- **Dates that do not exist are refused.** `whats_new` (`since`) and `search_datasets`
+  (`updated_since`) accepted `2026-02-30` and `2026-13-45` and answered with counts; they now
+  refuse them in the same words as `whats_changed`. A time after the date still works.
+
 ## [0.4.0] — 2026-11-19
 
 Dataset search matches every word of the query.

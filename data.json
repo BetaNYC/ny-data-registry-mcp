@@ -8886,7 +8886,7 @@
       "provenance": [
         "BetaNYC produced this. It is not an official record. Built from: NY Data Registry hand-kept list, https://github.com/BetaNYC/ny-data-registry-mcp/blob/main/data/hand-kept.json",
         "A file kept by hand in this repo. The nightly harvest turns each entry into an index entry. Nothing is fetched.",
-        "Modified by BetaNYC: BetaNYC opens each place's own pages and records what it offers, with the page's address."
+        "Modified by BetaNYC: BetaNYC records the pages, viewers and downloads each place offers, with each page's address. Each entry names where it was found, often a State list of county resources, and says whether a person has checked it yet."
       ],
       "page": [
         {
@@ -8911,7 +8911,7 @@
         "License: MIT",
         "Terms of use: https://github.com/BetaNYC/ny-data-registry-mcp/blob/main/LICENSE"
       ],
-      "scopeNote": "Known gap: Not every place without a portal has an entry yet. Caveat: Each entry links to the place's own page. That page, not this list, is the official record."
+      "scopeNote": "Known gap: Not every place without a portal has an entry yet. Caveat: Each entry links to the place's own page. That page, not this list, is the official record. Caveat: An entry marked 'Not yet checked' was copied from the list it names, and no person has checked the page yet. Its link check only says whether the address answered."
     },
     {
       "@id": "https://github.com/BetaNYC/ny-data-registry-mcp/blob/HEAD/DATA-SOURCES.json#topics",

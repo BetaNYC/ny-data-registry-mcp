@@ -3864,7 +3864,7 @@
         "steps": [
           "curated"
         ],
-        "detail": "BetaNYC opens each place's own pages and records what it offers, with the page's address."
+        "detail": "BetaNYC records the pages, viewers and downloads each place offers, with each page's address. Each entry names where it was found, often a State list of county resources, and says whether a person has checked it yet."
       },
       "verify_at": "https://github.com/BetaNYC/ny-data-registry-mcp/blob/main/data/hand-kept.json",
       "freshness": {
@@ -3890,10 +3890,12 @@
       },
       "tools": [
         "search_datasets",
-        "whats_new"
+        "whats_new",
+        "get_dataset_columns"
       ],
       "caveats": [
-        "Each entry links to the place's own page. That page, not this list, is the official record."
+        "Each entry links to the place's own page. That page, not this list, is the official record.",
+        "An entry marked 'Not yet checked' was copied from the list it names, and no person has checked the page yet. Its link check only says whether the address answered."
       ]
     },
     {

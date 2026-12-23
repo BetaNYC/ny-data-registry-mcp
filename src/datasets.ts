@@ -2,6 +2,7 @@
  * Phase 2: answers from the harvested index.
  */
 import { echo } from "./echo.js";
+import { isRealDate } from "./betanyc-tools.js";
 import type { DatabaseSync } from "node:sqlite";
 import { statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -408,6 +409,7 @@ export function searchDatasets(a: SearchArgs) {
   if (!a.group_by && a.top_per_group !== undefined) throw new Error("top_per_group applies only with group_by");
   const query = a.query?.trim() ? a.query : undefined;
   if (!query && !a.topic) throw new Error("give a query, a topic, or both");
+  if (a.updated_since !== undefined && !realDatePrefix(a.updated_since)) throw new Error(dateError("updated_since"));
   const topic = a.topic ? topicArg(a.topic) : null;
   if (topic && !hasTopics(d)) throw new Error(NO_TOPICS_NOTE);
   const qx = query ? ftsQueries(query) : null;
@@ -436,6 +438,8 @@ export function searchDatasets(a: SearchArgs) {
   }
   if (a.portal) {
     const f = portalFilter(a.portal, "d.portal_id", ["p.name", "p.entity"]);
+    const why = portalNotIndexed(d, a.portal, f, "search its datasets");
+    if (why) return { error: why };
     where.push(f.sql);
     params.push(...f.params);
   }
@@ -938,11 +942,15 @@ export function findJoinable(ref: string, column?: string, limitPerKey = 10) {
 
 export function whatsNew(since: string, portal?: string, limit = 50) {
   const d = db();
-  if (!/^\d{4}-\d{2}-\d{2}/.test(since)) return { error: "since must be a date, YYYY-MM-DD, for example 2026-11-01" };
+  if (!realDatePrefix(since)) return { error: dateError("since") };
   const params: string[] = [since];
   let pw = "";
   let uw = "";
   if (portal) {
+    // The check also reads p.entity (as search_datasets' filter does), so it never says "no
+    // datasets" for a government whose portal the index does hold.
+    const why = portalNotIndexed(d, portal, portalFilter(portal, "d.portal_id", ["p.name", "p.entity"]), "say what changed on it");
+    if (why) return { error: why };
     const fc = portalFilter(portal, "c.portal_id", ["p.name"]);
     pw = ` AND ${fc.sql}`;
     uw = ` AND ${portalFilter(portal, "ds.portal_id", ["p.name"]).sql}`;
@@ -994,6 +1002,43 @@ export function portalFilter(portal: string, idCol: string, likeCols: string[]):
   return { sql: `(${idCol} = ? OR ${likeCols.map((c) => `${c} LIKE ?`).join(" OR ")})`, params: [portal, ...likeCols.map(() => `%${portal}%`)] };
 }
 
+/** A date argument: YYYY-MM-DD that is a real calendar day, optionally followed by a time. */
+function realDatePrefix(v: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(v) && isRealDate(v.slice(0, 10));
+}
+/** The same words whats_changed uses for a date that does not exist. */
+const dateError = (name: string) => `${name} must be a real date written YYYY-MM-DD, for example 2026-11-01.`;
+
+/**
+ * Why a `portal` filter cannot be answered, or null when it matches at least one dataset in the
+ * index (`f` is the filter's SQL over datasets d JOIN portals p). A value no registry row matches
+ * is an unknown portal; a registry source the index holds no datasets from is said to be so. Either
+ * way the answer is this sentence, never zero counts that read as "no datasets" (bench loop 1).
+ */
+export function portalNotIndexed(d: DatabaseSync, portal: string, f: { sql: string; params: string[] }, what: string): string | null {
+  if (d.prepare(`SELECT 1 FROM datasets d JOIN portals p ON p.id = d.portal_id WHERE ${f.sql} LIMIT 1`).get(...f.params)) return null;
+  const want = portal.trim();
+  const low = want.toLowerCase();
+  const rids = new Set(sourceIdsForRegistryId(want));
+  const hits = low
+    ? registry().sources.filter(
+        (s) => s.source_id === want || rids.has(s.source_id) || [s.portal_name, s.entity].some((x) => typeof x === "string" && x.toLowerCase().includes(low))
+      )
+    : [];
+  if (!hits.length) {
+    return `'${echo(want)}' is not a portal this server knows: no source_id, registry_id or portal name in the registry matches it. Use find_sources to look one up, or leave portal out.`;
+  }
+  const named = hits.slice(0, 3).map((s) => `${oneLineName(s)} (source_id ${s.source_id}, status ${s.status})`).join("; ");
+  const more = hits.length > 3 ? `; and ${hits.length - 3} more` : "";
+  return `'${echo(want)}' is in the registry (${named}${more}), but the index holds no datasets from it, so this cannot ${what}. The index searches harvested portal catalogs only; a source can be left out because it has no portal, is not harvested, or failed its last harvest. how_to_query with its source_id says how to reach its data.`;
+}
+const oneLineName = (s: Source) => {
+  const flat = (x: unknown) => (typeof x === "string" ? x.replace(/\s+/g, " ").trim() : "");
+  const entity = flat(s.entity);
+  const name = flat(s.portal_name);
+  return entity && name && name !== entity ? `${entity}: ${name}` : entity || name || s.source_id;
+};
+
 export function registryPortalIds(): string[] {
   return registry().sources.map((s) => s.source_id);
 }
@@ -1035,8 +1080,11 @@ export function listTopics(a: { portal?: string } = {}) {
   const where = ["d.removed_at IS NULL"];
   const params: string[] = [];
   if (a.portal) {
-    where.push("(d.portal_id = ? OR p.name LIKE ? OR p.entity LIKE ?)");
-    params.push(a.portal, `%${a.portal}%`, `%${a.portal}%`);
+    const f = { sql: "(d.portal_id = ? OR p.name LIKE ? OR p.entity LIKE ?)", params: [a.portal, `%${a.portal}%`, `%${a.portal}%`] };
+    const why = portalNotIndexed(d, a.portal, f, "count its topics");
+    if (why) return { error: why };
+    where.push(f.sql);
+    params.push(...f.params);
   }
   const w = where.join(" AND ");
   const counts = new Map(

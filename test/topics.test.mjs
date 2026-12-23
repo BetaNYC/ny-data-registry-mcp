@@ -187,7 +187,8 @@ test("list_topics gives all 24 with counts and the coverage figure", () => {
     assert.deepEqual(l.topics.filter((t) => t.datasets > 0).map((t) => t.id).sort(), ["boundaries", "education", "housing", "landuse", "transportation"]);
     assert.equal(l.topics.find((t) => t.id === "housing").datasets, 1);
     assert.match(l.crosswalk.url, /index-latest\/topic-crosswalk\.csv$/);
-    assert.equal(listTopics({ portal: "putnam-county" }).datasets, 0);
+    // A registry portal with no datasets in this index is said to be so, not counted as zero.
+    assert.match(listTopics({ portal: "putnam-county" }).error, /is in the registry .*index holds no datasets/);
   } finally {
     process.env.NY_DATA_INDEX = path;
     closeDb();

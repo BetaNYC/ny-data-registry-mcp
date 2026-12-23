@@ -242,7 +242,7 @@ test("every source a tool answer names is in about_data for that tool, with the 
       problems.push(...(await problemsWith(name, s, says)));
     }
   };
-  for (const [name, args] of [...CALLS, ["search_datasets", { query: "zzqqxxnomatch" }], ["whats_new", { since: "2000-01-01", portal: "nassau-county" }]]) await walk(name, await call(name, args));
+  for (const [name, args] of [...CALLS, ["search_datasets", { query: "zzqqxxnomatch" }], ["whats_new", { since: "2099-01-01" }]]) await walk(name, await call(name, args));
   // check_source that reached the portal (the request is faked).
   const realFetch = globalThis.fetch;
   const saved = process.env.NY_DATA_OFFLINE;

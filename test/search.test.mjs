@@ -310,10 +310,13 @@ test("the MCP result carries a resource_link to the CSV and validates against th
   assert.equal(link.type, "resource_link");
   assert.equal(link.mimeType, "text/csv");
   // The link is the client's handle to open the file, so it keeps the real file URI. The JSON the
-  // model reads shows the same path with the home and temp folders hidden (hideLocalPaths).
+  // model reads names the file by path, with the home and temp folders hidden (hideLocalPaths),
+  // and carries no file:// address (with "~" in it, it would not be one).
   const { hideLocalPaths } = await import("../dist/paths.js");
+  const { fileURLToPath } = await import("node:url");
   assert.match(link.uri, /^file:\/\//);
-  assert.equal(body.export.uri, hideLocalPaths(link.uri));
+  assert.equal(body.export.uri, undefined);
+  assert.equal(body.export.path, hideLocalPaths(fileURLToPath(link.uri)));
   assert.ok(!body.export.path.includes(tmpdir()) && !body.export.path.includes(homedir()), body.export.path);
   assert.equal(link.size, body.export.bytes);
   const small = await callTool("search_datasets", { query: "zoning" });
