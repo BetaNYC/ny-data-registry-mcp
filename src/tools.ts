@@ -264,7 +264,7 @@ const DOMAIN_TOOLS = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { portal: { type: "string", description: "Count one portal only: source_id or part of a portal name" } },
+      properties: { portal: { type: "string", description: "source_id, registry_id or part of a portal name" } },
     },
   },
   {

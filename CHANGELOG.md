@@ -29,6 +29,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dates that do not exist are refused.** `whats_new` (`since`) and `search_datasets`
   (`updated_since`) accepted `2026-02-30` and `2026-13-45` and answered with counts; they now
   refuse them in the same words as `whats_changed`. A time after the date still works.
+- **`list_topics` reads `portal` as `search_datasets` and `whats_new` do.** A registry_id now
+  counts every data site of that government: `oti` left out NYC Open Data (its name does not
+  contain "oti") and showed 0 housing datasets, and the State ITS registry_id was refused as
+  holding no datasets.
+- **`whats_new` says when a portal's last harvest failed.** For such a portal it answered "Both
+  lists are complete." with nothing listed. `showing` now says the harvest failed and when its
+  catalog was last read, and `harvest_failed` lists the portal.
+- **`find_sources` with a `place` needs the query to match.** A place used to stand in for the
+  query, so a nonsense query listed every source in that place. Rows must now match both; a place
+  with an empty query still lists every source there.
+- **A portal name is matched without its spaces.** `OpenData Buffalo`, the name its catalog
+  citation prints, was refused as unknown; it now finds Open Data Buffalo (`city-of-buffalo`).
 
 ## [0.4.0] — 2026-11-19
 
