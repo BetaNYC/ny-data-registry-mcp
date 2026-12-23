@@ -7,6 +7,15 @@ This page lists the changes to ny-data-registry-mcp that a reader would notice: 
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/ny-data-registry-mcp/issues).
 
+## 2026-12-23: Wrong portal names and impossible dates now say so
+
+- **Tags:** MCP, Correction
+- **What changed:** Asking for datasets, topics or recent changes on a portal the server does not know showed zero datasets, which looked like an empty portal. It now says the portal is not known. A portal BetaNYC lists but whose datasets are not in the index says that too. Topic counts for a government, such as the City's technology office ("oti"), now count all its data sites. Recent changes on a portal whose last read failed, was partial, or is older than the date you asked about now say what cannot be seen, with the date of the copy. Searching for sources in a place with a word that matches nothing now finds nothing, instead of listing every source for that place. A portal name written without its space, such as "OpenData Buffalo", is found. Dates that do not exist, such as February 30, and download formats the server does not know are refused.
+- **If you used the old numbers:** If an answer said a portal had no datasets, no topics or no recent changes, check the portal's name and ask again.
+- **Who it affects:** Anyone who asks about one portal by name. If you wrote a program that reads `export.uri` from a dataset search, read `export.path` instead; the release notes say how.
+- **MCP version:** [ny-data-registry-mcp 0.5.0](CHANGELOG.md#050--2026-12-23)
+- **More detail:** [The issue](https://github.com/BetaNYC/ny-data-registry-mcp/issues/59) · [Release notes](CHANGELOG.md#050--2026-12-23)
+
 ## 2026-11-19: Tools say they only read, and answers name their source and date
 
 - **Tags:** MCP
