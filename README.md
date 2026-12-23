@@ -4,7 +4,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server that 
 
 It complements the [`socrata`](https://www.npmjs.com/package/socrata-mcp-server) MCP rather than replacing it. This server knows *where* data is (224 sources across state, county, city, agency, library and nonprofit portals) and hands the agent the right Socrata domain or ArcGIS service. Querying the data stays with `socrata` and the other BetaNYC MCPs.
 
-Built by [BetaNYC](https://beta.nyc). **Status: 0.4.0.** Package: `@betanyc/ny-data-registry-mcp`.
+Built by [BetaNYC](https://beta.nyc). **Status: 0.5.0.** Package: `@betanyc/ny-data-registry-mcp`.
 
 What changed in this server, newest first, including corrections: [WHATS-CHANGED.md](WHATS-CHANGED.md).
 
