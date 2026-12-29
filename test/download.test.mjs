@@ -124,7 +124,7 @@ test("the stdio server fetches a missing index on first run and the dataset tool
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
-    env: { ...process.env, NY_DATA_INDEX: p, NY_DATA_INDEX_URL: URL_, NY_DATA_OFFLINE: "1", NY_DATA_REGISTRY_REFRESH: "0" },
+    env: { ...process.env, NY_DATA_INDEX: p, NY_DATA_INDEX_URL: URL_, NY_DATA_OFFLINE: "1", NY_DATA_REGISTRY_REFRESH: "0", BETANYC_NOTICES: "off" },
   });
   const client = new Client({ name: "dl", version: "0.0.0" });
   await client.connect(transport);
@@ -144,7 +144,7 @@ test("with downloads off, a dataset tool explains how to get the index", async (
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
-    env: { ...process.env, NY_DATA_INDEX: p, NY_DATA_INDEX_AUTO_DOWNLOAD: "0", NY_DATA_OFFLINE: "1", NY_DATA_REGISTRY_REFRESH: "0" },
+    env: { ...process.env, NY_DATA_INDEX: p, NY_DATA_INDEX_AUTO_DOWNLOAD: "0", NY_DATA_OFFLINE: "1", NY_DATA_REGISTRY_REFRESH: "0", BETANYC_NOTICES: "off" },
   });
   const client = new Client({ name: "dl-off", version: "0.0.0" });
   await client.connect(transport);

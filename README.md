@@ -4,7 +4,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server that 
 
 It complements the [`socrata`](https://www.npmjs.com/package/socrata-mcp-server) MCP rather than replacing it. This server knows *where* data is (224 sources across state, county, city, agency, library and nonprofit portals) and hands the agent the right Socrata domain or ArcGIS service. Querying the data stays with `socrata` and the other BetaNYC MCPs.
 
-Built by [BetaNYC](https://beta.nyc). **Status: 0.5.0.** Package: `@betanyc/ny-data-registry-mcp`.
+Built by [BetaNYC](https://beta.nyc). **Status: 0.6.0.** Package: `@betanyc/ny-data-registry-mcp`.
 
 What changed in this server, newest first, including corrections: [WHATS-CHANGED.md](WHATS-CHANGED.md).
 
@@ -210,10 +210,36 @@ If anything fails, the server keeps the index it has and tries again at the next
 | `NY_DATA_INDEX_CHECK_DELAY_SECONDS` | 300 | When a server makes its first check after starting |
 | `NY_DATA_CACHE_DIR` | `${HOME}/.cache/betanyc/ny-data-registry` | Registry refresh cache and HTTP cache |
 | `NY_DATA_REGISTRY_REFRESH` | on | `0` = never fetch the published registry or the master list of government bodies; use the bundled copies |
-| `NY_DATA_OFFLINE` | off | `1` = refuse every network call, including the first-run download and update checks (tests use this) |
+| `NY_DATA_OFFLINE` | off | `1` = refuse every network call, including the first-run download, update checks and [notes](#notes-from-betanyc) (tests use this) |
 | `NY_DATA_MAX_LAYERS` | 250 | Per-portal cap on ArcGIS field requests per harvest |
 | `NY_DATA_MIN_INTERVAL_MS` | 1000 | Minimum gap between requests to one host (cannot be set below 1000; Socrata hosts always get at least 2000) |
 | `SOCRATA_APP_TOKEN` | none | Sent as `X-App-Token` to the Socrata Discovery API |
+
+---
+
+## Notes from BetaNYC
+
+This tool can show short notes from BetaNYC.
+
+Urgent notes tell you when a data source is down, when maintenance is planned, or when there is a newer version. We recommend keeping these on. Without them, you may not know an answer is out of date.
+
+News notes are limited. They share BetaNYC events and calls to take part, like NYC Open Data Week.
+
+To turn off news, set BETANYC_NOTICES to "urgent". To turn off everything, set it to "off". The tool only downloads our list of notes. It never sends us your question.
+
+| `BETANYC_NOTICES` | What shows |
+|---|---|
+| `all` (normal) | Urgent notes on every answer. News and new-version notes once each time your AI app connects, on an early answer, and in `about_betanyc` |
+| `urgent` | The same, without news |
+| `off` | Nothing, and the list is never downloaded |
+
+In Claude Desktop, add it beside `command`:
+
+```json
+"env": { "BETANYC_NOTICES": "urgent" }
+```
+
+The list is public: [BetaNYC/mcp-notices](https://github.com/BetaNYC/mcp-notices). While in use, the server downloads [the file](https://betanyc.github.io/mcp-notices/notices.json) from GitHub at most once an hour, in the background. As with any download, GitHub sees your internet address. A note comes after the data, never inside it, and if the list cannot be read, the server keeps using the last copy it read, or shows nothing.
 
 ---
 

@@ -662,7 +662,7 @@ test("the stdio server updates a 10-day-old index in the background and its next
   delete env.NY_DATA_INDEX;
   delete env.NY_DATA_INDEX_AUTO_UPDATE;
   const client = new Client({ name: "refresh", version: "0.0.0" });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env: { ...env, BETANYC_NOTICES: "off" } }));
   const call = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
   try {
     let status;
@@ -688,7 +688,7 @@ test("the stdio server with its own index path never checks", async () => {
   const p = installedOld();
   const env = { ...process.env, NY_DATA_INDEX: p, NY_DATA_INDEX_URL: URL_, NY_DATA_OFFLINE: "1", NY_DATA_REGISTRY_REFRESH: "0", NY_DATA_INDEX_CHECK_DELAY_SECONDS: "0" };
   const client = new Client({ name: "refresh-off", version: "0.0.0" });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env: { ...env, BETANYC_NOTICES: "off" } }));
   try {
     await new Promise((r) => setTimeout(r, 500));
     const info = JSON.parse((await client.callTool({ name: "registry_info", arguments: {} })).content[0].text);
