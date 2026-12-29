@@ -210,7 +210,7 @@ If anything fails, the server keeps the index it has and tries again at the next
 | `NY_DATA_INDEX_CHECK_DELAY_SECONDS` | 300 | When a server makes its first check after starting |
 | `NY_DATA_CACHE_DIR` | `${HOME}/.cache/betanyc/ny-data-registry` | Registry refresh cache and HTTP cache |
 | `NY_DATA_REGISTRY_REFRESH` | on | `0` = never fetch the published registry or the master list of government bodies; use the bundled copies |
-| `NY_DATA_OFFLINE` | off | `1` = refuse every network call, including the first-run download and update checks (tests use this) |
+| `NY_DATA_OFFLINE` | off | `1` = refuse every network call, including the first-run download, update checks and [notes](#notes-from-betanyc) (tests use this) |
 | `NY_DATA_MAX_LAYERS` | 250 | Per-portal cap on ArcGIS field requests per harvest |
 | `NY_DATA_MIN_INTERVAL_MS` | 1000 | Minimum gap between requests to one host (cannot be set below 1000; Socrata hosts always get at least 2000) |
 | `SOCRATA_APP_TOKEN` | none | Sent as `X-App-Token` to the Socrata Discovery API |

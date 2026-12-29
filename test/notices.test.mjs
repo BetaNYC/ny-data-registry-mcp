@@ -19,11 +19,11 @@ const LIST = {
 };
 
 /** Start the built server with a pretend list, call about_betanyc twice, and return what it wrote. */
-async function run(setting) {
+async function run(setting, more = {}) {
   const preload = `data:text/javascript,${encodeURIComponent(
     `globalThis.fetch = async (u) => { process.stderr.write("FETCH " + u + "\\n"); return new Response(${JSON.stringify(JSON.stringify(LIST))}); };`
   )}`;
-  const env = { ...process.env };
+  const env = { ...process.env, NY_DATA_OFFLINE: "0", ...more };
   delete env.BETANYC_NOTICES;
   if (setting !== undefined) env.BETANYC_NOTICES = setting;
   const child = spawn(process.execPath, ["--import", preload, fileURLToPath(new URL("../dist/index.js", import.meta.url))], { env });
@@ -71,9 +71,15 @@ test("the real server reads the list by itself; BETANYC_NOTICES turns it down or
   assert.doesNotMatch(off.text, /Note from BetaNYC/);
 });
 
+test("NY_DATA_OFFLINE=1 refuses the notes' download too", async () => {
+  const r = await run("all", { NY_DATA_OFFLINE: "1" });
+  assert.doesNotMatch(r.err, /FETCH/);
+  assert.doesNotMatch(r.text, /Note from BetaNYC/);
+});
+
 /** Start the built server, do `during` to it, send initialize, and hang up. Returns its answer, exit code and how long it took to end. */
 async function hangUp(fetchBody, during = () => {}) {
-  const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(`globalThis.fetch = ${fetchBody};`)}`, fileURLToPath(new URL("../dist/index.js", import.meta.url))], { env: { ...process.env, BETANYC_NOTICES: "all" } });
+  const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(`globalThis.fetch = ${fetchBody};`)}`, fileURLToPath(new URL("../dist/index.js", import.meta.url))], { env: { ...process.env, NY_DATA_OFFLINE: "0", BETANYC_NOTICES: "all" } });
   during(child);
   let out = "";
   const answered = new Promise((resolve, reject) => {

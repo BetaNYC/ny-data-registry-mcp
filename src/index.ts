@@ -25,7 +25,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
 // Short notes from BetaNYC (mcp-server#158): read in the background, never part of the data. BETANYC_NOTICES
 // turns them down or off; off makes no request. The words about it go to stderr: stdout is the protocol's.
-const transport = connectNotices(new StdioServerTransport(), { serverName: "ny-data-registry-mcp", version: VERSION, repoUrl: "https://github.com/BetaNYC/ny-data-registry-mcp" });
+const transport = connectNotices(new StdioServerTransport(), {
+  serverName: "ny-data-registry-mcp",
+  version: VERSION,
+  repoUrl: "https://github.com/BetaNYC/ny-data-registry-mcp",
+  ...(process.env.NY_DATA_OFFLINE === "1" ? { setting: "off" } : {}), // offline means no request at all
+});
 await server.connect(transport);
 
 // First run: fetch the prebuilt dataset index in the background (about 19 MB), so the
