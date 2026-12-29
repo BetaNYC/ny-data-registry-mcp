@@ -2,6 +2,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { connectNotices } from "./betanyc-tools.js";
 import { SERVER_INSTRUCTIONS, TOOLS, callTool } from "./tools.js";
 import { refreshRegistry } from "./registry.js";
 import { refreshGovBodies } from "./govbodies.js";
@@ -22,7 +23,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   return callTool(request.params.name, request.params.arguments) as any;
 });
 
-const transport = new StdioServerTransport();
+// Short notes from BetaNYC (mcp-server#158): read in the background, never part of the data. BETANYC_NOTICES
+// turns them down or off; off makes no request. The words about it go to stderr: stdout is the protocol's.
+const transport = connectNotices(new StdioServerTransport(), { serverName: "ny-data-registry-mcp", version: VERSION, repoUrl: "https://github.com/BetaNYC/ny-data-registry-mcp" });
 await server.connect(transport);
 
 // First run: fetch the prebuilt dataset index in the background (about 19 MB), so the
