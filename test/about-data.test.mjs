@@ -21,8 +21,8 @@ const NAMES = TOOLS.map((t) => t.name);
 const ask = (args = {}) => betanycTools().call("about_data", { topic: "all", ...args });
 const one = (topic) => ask({ topic }).structuredContent.sources.find((s) => s.topic === topic);
 
-test("the shared module is 1.7.0, and the server passes on its instructions", () => {
-  assert.equal(SHARED_MODULE_VERSION, "1.7.0");
+test("the shared module is 1.8.0, and the server passes on its instructions", () => {
+  assert.equal(SHARED_MODULE_VERSION, "1.8.0");
   assert.ok(SERVER_INSTRUCTIONS.endsWith(BETANYC_INSTRUCTIONS));
 });
 
