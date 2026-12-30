@@ -7,12 +7,12 @@ This page lists the changes to ny-data-registry-mcp that a reader would notice: 
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/ny-data-registry-mcp/issues).
 
-## Unreleased: The server can show short notes from BetaNYC
+## 2026-12-29: The server can show short notes from BetaNYC
 
 - **Tags:** MCP
 - **What changed:** This tool can show short notes from BetaNYC. Urgent notes tell you when a data source is down, when maintenance is planned, or when there is a newer version. We recommend keeping these on. Without them, you may not know an answer is out of date. News notes are limited. They share BetaNYC events and calls to take part, like NYC Open Data Week. To turn off news, set BETANYC_NOTICES to "urgent". To turn off everything, set it to "off". The tool only downloads our list of notes. It never sends us your question. Also changed: some answers were so long that an AI app could cut them off or show nothing. Ask what changed, and you get the newest changes, with a count of the older ones and how to see them.
 - **Who it affects:** Anyone who runs this server on their own computer.
-- **MCP version:** [ny-data-registry-mcp 0.6.0](CHANGELOG.md)
+- **MCP version:** [ny-data-registry-mcp 0.6.0](CHANGELOG.md#060--2026-12-29)
 - **More detail:** [How the notes work](README.md#notes-from-betanyc)
 
 ## 2026-12-23: Wrong portal names and impossible dates now say so
