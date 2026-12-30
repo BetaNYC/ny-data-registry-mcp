@@ -715,14 +715,16 @@ const SERVER_TOOLS: Record<string, string> = {
 function aboutData(args: unknown) {
   const asked = args && typeof args === "object" && typeof (args as any).topic === "string" ? (args as any).topic.trim().toLowerCase() : "";
   if (Object.hasOwn(SERVER_TOOLS, asked) && Object.keys(args as object).length === 1) {
-    const base = betanyc.call("about_data", {});
+    const base = betanyc.call("about_data", { topic: "all" });
     const sc = base.structuredContent as Record<string, any> | undefined;
     if (!base.isError && sc) {
       const note = `${SERVER_TOOLS[asked]} ${ABOUT_DATA_MORE}`;
       return { content: [{ type: "text", text: note }], structuredContent: { ...sc, topic: asked, sources: [], note } };
     }
   }
-  const full = betanyc.call("about_data", args);
+  // With no topic the shared module (1.7.0) gives its own short list; this server makes a shorter one, from every source in full.
+  const noTopic = asked === "" && Object.keys((args ?? {}) as object).every((k) => k === "topic") && typeof ((args as any)?.topic ?? "") === "string";
+  const full = betanyc.call("about_data", noTopic ? { topic: "all" } : args);
   const sc = full.structuredContent as Record<string, any> | undefined;
   if (full.isError || !sc || !Array.isArray(sc.sources) || !sc.sources.length) return full;
   const askedAll = !!args && typeof args === "object" && typeof (args as any).topic === "string" && (args as any).topic.trim().toLowerCase() === "all";

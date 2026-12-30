@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.0] — Unreleased
 
-Moves to BetaNYC's shared module 1.6.0.
+Moves to BetaNYC's shared module 1.7.0.
+
+### Changed in the answers
+
+- `about_data` answers as before. The short list is still this server's own.
+- `whats_changed` with no filter and no limit gives the newest entries that fit in 8 KB. It says how many older ones there are, how many of them are corrections, and how to get them.
+- News and new-version notes are shown again on the next answer when the one that had them was over 40,000 bytes. The new-version note says how to update.
 
 ### Added
 

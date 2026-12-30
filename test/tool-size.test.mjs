@@ -17,7 +17,8 @@ import { assertEveryToolAnnotated, toolListSize } from "../dist/betanyc-tools.js
 // and check_source's one-request, matched-by-host wording (review fixes, epic #33).
 // 2026-11-19, budget unchanged: 26,370 after check_source's description says it lists the rows
 // instead of fetching when no row clearly matches a url (review round 2, PR #51).
-const BUDGET_CHARS = 26_500;
+// Shared module 1.7.0 says how to get the short and the full answers (about 250 characters).
+const BUDGET_CHARS = 26_900;
 
 test("tool definitions plus server instructions stay within the size budget", () => {
   const size = toolListSize(TOOLS, SERVER_INSTRUCTIONS);

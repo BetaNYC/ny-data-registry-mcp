@@ -18,11 +18,11 @@ import { assertEveryToolExplained, BETANYC_INSTRUCTIONS, SHARED_MODULE_VERSION }
 const DS_TEXT = readFileSync(new URL("../DATA-SOURCES.json", import.meta.url), "utf8");
 const DS = JSON.parse(DS_TEXT);
 const NAMES = TOOLS.map((t) => t.name);
-const ask = (args = {}) => betanycTools().call("about_data", args);
+const ask = (args = {}) => betanycTools().call("about_data", { topic: "all", ...args });
 const one = (topic) => ask({ topic }).structuredContent.sources.find((s) => s.topic === topic);
 
-test("the shared module is 1.5.2, and the server passes on its instructions", () => {
-  assert.equal(SHARED_MODULE_VERSION, "1.6.0");
+test("the shared module is 1.7.0, and the server passes on its instructions", () => {
+  assert.equal(SHARED_MODULE_VERSION, "1.7.0");
   assert.ok(SERVER_INSTRUCTIONS.endsWith(BETANYC_INSTRUCTIONS));
 });
 

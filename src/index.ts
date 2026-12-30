@@ -28,6 +28,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 const transport = connectNotices(new StdioServerTransport(), {
   serverName: "ny-data-registry-mcp",
   version: VERSION,
+  npmPackage: "@betanyc/ny-data-registry-mcp",
   repoUrl: "https://github.com/BetaNYC/ny-data-registry-mcp",
   ...(process.env.NY_DATA_OFFLINE === "1" ? { setting: "off" } : {}), // offline means no request at all
 });

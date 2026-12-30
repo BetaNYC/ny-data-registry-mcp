@@ -23,7 +23,7 @@ const ask = async (args) => {
   return r;
 };
 const size = (r) => ({ text: r.content[0].text.length, structured: JSON.stringify(r.structuredContent).length });
-const ALL = shared.call("about_data", {}).structuredContent.sources;
+const ALL = shared.call("about_data", { topic: "all" }).structuredContent.sources;
 const required = TOOLS.find((t) => t.name === "about_data").outputSchema.required;
 const sourceRequired = TOOLS.find((t) => t.name === "about_data").outputSchema.properties.sources.items.required;
 const fitsSchema = (sc) => {
