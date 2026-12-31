@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A download that was cut off no longer blocks the next one** (#66). The lock file beside the index now names
+  the process that took it. When that process is gone, the next download clears the lock and goes ahead, where it
+  used to say "another process is downloading the index" for up to 15 minutes. A lock whose process is still
+  running, or that comes from another machine, is kept as before.
+- The nightly harvest failed on 2026-12-30 because a test stopped a server in the middle of its first download and
+  left such a lock in the harvest's folder. That test now runs offline. The published index was not affected.
+
 ## [0.6.0] — 2026-12-29
 
 Moves to BetaNYC's shared module 1.8.0.

@@ -13,12 +13,14 @@
  *   see `SWAP_BLOCKED`), the verified file waits as `<index>.next` and is installed the next
  *   time the index is opened with nothing holding it (`installPendingIndex`).
  * - `<index>.source.json` records what was installed (URL, SHA-256, harvest time).
- * - A `<index>.lock` file keeps two processes from downloading at once.
+ * - A `<index>.lock` file keeps two processes from downloading at once. It names its owner, so a
+ *   lock left by a process that was killed is cleared at the next try.
  * - Off when NY_DATA_INDEX_AUTO_DOWNLOAD=0, and in offline mode (NY_DATA_OFFLINE=1),
  *   except for a loopback URL, which is how the tests serve a fixture release.
  */
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, createWriteStream, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, createWriteStream, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -121,53 +123,68 @@ function safeUnlink(p: string): void {
   }
 }
 
-/** Take the lock, or wait for whoever holds it to finish. Returns false if the index appeared meanwhile. */
-async function acquireLock(lock: string, target: string, waitMs: number): Promise<boolean> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+/** Whose lock this is: "<pid> <host>". */
+const lockOwner = () => `${process.pid} ${hostname()}`;
+
+/** The lock's text when its owner is gone, else null. The owner is gone when the lock names a process on
+ * this machine that no longer runs (it was killed mid-download, #66), or when the lock is older than any
+ * download can take, which covers one from another machine or container and one with no name in it. */
+function abandoned(lock: string): string | null {
+  try {
+    const owner = readFileSync(lock, "utf8");
+    if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) return owner;
+    const [, pid, host] = owner.match(/^([1-9]\d*) (.+)$/) ?? [];
+    if (!pid || host !== hostname()) return null;
     try {
-      closeSync(openSync(lock, "wx"));
-      return true;
+      process.kill(Number(pid), 0); // signal 0 only asks whether the process is there
+      return null;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      return (e as NodeJS.ErrnoException).code === "ESRCH" ? owner : null;
     }
-    let age = 0;
-    try {
-      age = Date.now() - statSync(lock).mtimeMs;
-    } catch {
-      continue; // released between our open and stat: try again
-    }
-    if (age > STALE_LOCK_MS) {
-      safeUnlink(lock); // left behind by a process that died mid-download
-      continue;
-    }
-    const until = Date.now() + waitMs;
-    while (Date.now() < until) {
-      if (existsSync(target)) return false;
-      if (!existsSync(lock)) break;
-      await new Promise((r) => setTimeout(r, 500));
-    }
-    if (existsSync(target)) return false;
-    if (existsSync(lock)) throw new DownloadError("another process is downloading the index; try again in a minute");
+  } catch {
+    return null; // released, or unreadable for now
   }
-  throw new DownloadError("could not take the download lock");
 }
 
-/** Try once to take the lock. False when a live process holds it (a lock older than STALE_LOCK_MS is cleared). */
+/** Remove an abandoned lock. It is moved aside first and read again, so when two processes clear the same
+ * one, the slower never deletes the lock the faster has just taken. */
+function clearAbandoned(lock: string, owner: string): void {
+  const aside = `${lock}.${process.pid}`;
+  try {
+    renameSync(lock, aside);
+    if (readFileSync(aside, "utf8") !== owner) linkSync(aside, lock); // a new owner's: put it back
+  } catch {
+    /* someone else cleared it, or has taken it again */
+  }
+  safeUnlink(aside);
+}
+
+/** Try to take the lock. False when a running process holds it; an abandoned one is cleared. */
 function tryLock(lock: string): boolean {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      closeSync(openSync(lock, "wx"));
+      writeFileSync(lock, lockOwner(), { flag: "wx" });
       return true;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
-    try {
-      if (Date.now() - statSync(lock).mtimeMs <= STALE_LOCK_MS) return false;
-    } catch {
-      continue; // released between our open and stat: try again
-    }
-    safeUnlink(lock); // left behind by a process that died mid-download
+    const owner = abandoned(lock);
+    if (owner === null) return false;
+    clearAbandoned(lock, owner);
   }
+  return false;
+}
+
+/** Take the lock, or wait for whoever holds it to finish. Returns false if the index appeared meanwhile. */
+async function acquireLock(lock: string, target: string, waitMs: number): Promise<boolean> {
+  const until = Date.now() + waitMs;
+  while (!tryLock(lock)) {
+    if (existsSync(target)) return false;
+    if (Date.now() >= until) throw new DownloadError("another process is downloading the index; try again in a minute");
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!existsSync(target)) return true;
+  safeUnlink(lock); // the holder finished just before we took it
   return false;
 }
 

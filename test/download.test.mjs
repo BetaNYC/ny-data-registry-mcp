@@ -4,9 +4,10 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { readFileSync, existsSync, writeFileSync, readdirSync, mkdtempSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { readFileSync, existsSync, writeFileSync, readdirSync, mkdirSync, mkdtempSync, utimesSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -35,7 +36,7 @@ after(() => server.close());
 
 const { downloadIndex, autoDownloadAllowed } = await import("../dist/fetchindex.js");
 const fresh = () => join(mkdtempSync(join(tmpdir(), "nydr-dl-")), "sub", "ny-data-index.sqlite");
-const leftovers = (p) => readdirSync(dirname(p)).filter((f) => f.includes(".part") || f.endsWith(".lock"));
+const leftovers = (p) => readdirSync(dirname(p)).filter((f) => f.includes(".part") || f.includes(".lock"));
 
 test("downloads, verifies both checksums, and installs the index", async () => {
   const p = fresh();
@@ -106,6 +107,51 @@ test("two concurrent downloads fetch the file once", async () => {
   assert.equal(hits - before, 1);
   assert.ok(a.skipped || b.skipped);
   assert.deepEqual(readFileSync(p), fixtureDb);
+});
+
+// #66: a server killed mid-download left its lock, and the nightly harvest's `download --force` failed on it.
+test("a lock left by a killed process is cleared; one held by a running process is kept", async () => {
+  const p = fresh();
+  mkdirSync(dirname(p), { recursive: true });
+  // A release that never answers, so the server is certainly mid-download when it is killed.
+  const hung = createServer(() => {});
+  await new Promise((r) => hung.listen(0, "127.0.0.1", r));
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../dist/index.js", import.meta.url))], {
+    env: { ...process.env, NY_DATA_OFFLINE: "1", NY_DATA_REGISTRY_REFRESH: "0", BETANYC_NOTICES: "off", NY_DATA_INDEX: p, NY_DATA_INDEX_URL: `http://127.0.0.1:${hung.address().port}/ny-data-index.sqlite.gz` },
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  try {
+    for (let i = 0; i < 200 && !(existsSync(`${p}.lock`) && readFileSync(`${p}.lock`, "utf8")); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(readFileSync(`${p}.lock`, "utf8"), `${child.pid} ${hostname()}`);
+    // While it runs, its lock holds: with force, and when waiting.
+    await assert.rejects(downloadIndex({ path: p, url: URL_, force: true }), /another process is downloading/);
+    await assert.rejects(downloadIndex({ path: p, url: URL_, lockWaitMs: 0 }), /another process is downloading/);
+    assert.equal((await downloadIndex({ path: p, url: URL_, force: true, busyOk: true })).busy, true);
+    const gone = new Promise((r) => child.on("exit", r));
+    child.kill("SIGKILL");
+    await gone;
+    assert.ok(existsSync(`${p}.lock`), "the killed server left its lock");
+    await downloadIndex({ path: p, url: URL_, force: true });
+    assert.deepEqual(readFileSync(p), fixtureDb);
+    assert.deepEqual(leftovers(p), []);
+  } finally {
+    child.kill("SIGKILL");
+    hung.closeAllConnections();
+    hung.close();
+  }
+});
+
+test("a lock that names no process on this machine is kept until it is too old for any download", async () => {
+  for (const text of ["", `${process.pid} some-other-machine`, "999999999 some-other-machine"]) {
+    const p = fresh();
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(`${p}.lock`, text);
+    await assert.rejects(downloadIndex({ path: p, url: URL_, force: true }), /another process is downloading/, text);
+    const old = new Date(Date.now() - 16 * 60_000);
+    utimesSync(`${p}.lock`, old, old);
+    await downloadIndex({ path: p, url: URL_, force: true });
+    assert.deepEqual(leftovers(p), [], text);
+  }
 });
 
 test("offline mode and the opt-out both stop a real-network download", () => {
