@@ -31,7 +31,7 @@ const SINCE = "2000-01-01";
 }
 process.env.NY_DATA_INDEX = index;
 const { callTool } = await import("../dist/tools.js");
-const { RESPONSE_BUDGET_BYTES } = await import("../dist/datasets.js");
+const { fitRows, RESPONSE_BUDGET_BYTES } = await import("../dist/datasets.js");
 const sql = new DatabaseSync(index, { readOnly: true });
 
 const call = async (name, args) => {
@@ -105,6 +105,22 @@ test("whats_new finds a portal by its government's name too", async () => {
   const b = await call("whats_new", { since: SINCE, portal: "Size test agency 7" });
   assert.ok(b.data_updated_total > 0);
   assert.ok(b.data_updated_per_portal.every((r) => r.portal.startsWith("Size test portal 7")));
+});
+
+test("fitRows gives the most rows that fit, and the smallest answer when none does", () => {
+  const none = { portals: new Map(), handKept: new Map() };
+  const rows = (size) => (n) => ({ n, rows: Array(n).fill("x".repeat(size)) });
+  const { n } = fitRows(none, 500, rows(100));
+  assert.ok(n > 100 && n < 200, `${n}`);
+  assert.equal(fitRows(none, n, rows(100)).n, n, "n rows fit");
+  assert.equal(fitRows(none, n + 1, rows(100)).n, n, "one more does not");
+  assert.equal(fitRows(none, 5, rows(100)).n, 5);
+  assert.equal(fitRows(none, 5, rows(30_000)).n, 1);
+});
+
+test("a since with text after the date that is not a time is refused", async () => {
+  for (const since of ["2026-11-01T+++", "2026-11-01T", "2026-11-01T99:99:99", "2026-11-01x"]) assert.equal((await callTool("whats_new", { since })).isError, true, since);
+  for (const since of ["2026-11-01T07:39", "2026-11-01T07:39:44.705Z", "2026-11-01T07:39:44-05:00"]) await call("whats_new", { since });
 });
 
 test("registry_info fits, and lists a portal that failed first", async () => {

@@ -126,7 +126,9 @@ const MIN_FIT_BYTES = 8_000;
 /**
  * For the answers that are lists (whats_new, find_joinable, registry_info; #55): the answer with the
  * most rows, `most` or fewer, that fits the same budget as a search, its sources included. `build(n)`
- * makes the answer with n rows in each list and says what it left out. One row stays however large it is.
+ * makes the answer with n rows in each list and says what it left out. The smallest answer is one row, and
+ * every source stays named, so with far more portals than today the sources alone can take an answer past
+ * the budget. A search goes past it then too (MIN_FIT_BYTES).
  */
 export function fitRows<T>(counted: Counted, most: number, build: (n: number) => T): T {
   // 700: these answers lead with a source of their own (a dataset, the registry), which can be longer than the
@@ -1074,13 +1076,13 @@ export function whatsNew(since: string, portal?: string, limit = 50, offset = 0)
         : `The catalog of ${f.portal} (${f.portal_id}) was last read on ${day}, before ${since.slice(0, 10)}, so changes on it after that cannot be seen here. An empty list for it does not mean nothing changed.`;
     }),
     readBefore.n
-      ? `${readBefore.n} of ${readBefore.total} harvested portals ${readBefore.n === 1 ? "was" : "were"} last read before ${since.slice(0, 10)}; changes on them after their last read cannot be seen here (registry_info lists each portal's date).`
+      ? `${readBefore.n} of ${readBefore.total} harvested portals ${readBefore.n === 1 ? "was" : "were"} last read before ${since.slice(0, 10)}; changes on them after their last read cannot be seen here (about_data with a portal catalog's topic gives its date).`
       : "",
   ]
     .filter(Boolean)
     .join(" ");
   const unsaid = Math.max(0, failed.length - WARNED_MAX) + Math.max(0, stale.length - WARNED_MAX);
-  const warn = [failedNote, staleNote, unsaid ? `The same is true of ${unsaid} more portals this filter matches, which are not listed (registry_info lists each portal's date).` : ""].filter(Boolean).join(" ");
+  const warn = [failedNote, staleNote, unsaid ? `The same is true of ${unsaid} more portals this filter matches, which are not listed (about_data with a portal catalog's topic gives its date).` : ""].filter(Boolean).join(" ");
   // A portal the warnings are about is a source too, by what the index holds from it: a place with only
   // hand-kept links has no catalog to call the official record (#56).
   const warned = [...failed, ...stale].map((p) => p.portal_id);
@@ -1143,7 +1145,7 @@ const squeeze = (v: string) => v.replace(/\s+/g, "");
 
 /** A date argument: YYYY-MM-DD that is a real calendar day, optionally followed by a time. */
 function realDatePrefix(v: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}(?:T[\d:.Z+-]{0,24})?$/.test(v) && isRealDate(v.slice(0, 10));
+  return /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(v) && isRealDate(v.slice(0, 10)) && !Number.isNaN(Date.parse(v));
 }
 /** The same words whats_changed uses for a date that does not exist. */
 const dateError = (name: string) => `${name} must be a real date written YYYY-MM-DD, for example 2026-11-01.`;
