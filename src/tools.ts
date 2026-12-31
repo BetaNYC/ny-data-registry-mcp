@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { FAMILIES } from "./families.js";
 import { CANDIDATES_MAX, findSources, howToQuery, listSourcesForPlace, PLACE_LIST_DEFAULT, PLACE_LIST_MAX, registryInfo } from "./sources.js";
 import { checkSource } from "./check.js";
-import { COLUMNS_DEFAULT, COLUMNS_MAX, COUNTED, countedOf, datasetStandard, db, DETAIL, EXPORT_MODE, findJoinable, getDatasetColumns, GROUP_BY, indexInfo, listTopics, MAX_LIMIT, MAX_TOP_PER_GROUP, NoIndexError, RANK_POOL_MAX, RESPONSE_BUDGET_BYTES, searchDatasets, setSourcesBytes, toolJson, whatsNew } from "./datasets.js";
+import { COLUMNS_DEFAULT, COLUMNS_MAX, COUNTED, countedOf, datasetStandard, db, fitRows, FOR_SIZE, DETAIL, EXPORT_MODE, findJoinable, getDatasetColumns, GROUP_BY, indexInfo, listTopics, MAX_LIMIT, MAX_TOP_PER_GROUP, NoIndexError, RANK_POOL_MAX, RESPONSE_BUDGET_BYTES, searchDatasets, setSourcesBytes, toolJson, whatsNew } from "./datasets.js";
 import { awaitIndex, downloadState } from "./fetchindex.js";
 import { indexExists } from "./db.js";
 import { indexStatus } from "./refresh.js";
@@ -224,7 +224,7 @@ const DOMAIN_TOOLS = [
   },
   {
     name: "registry_info",
-    description: "Registry row counts by status, tier and platform family, and how many rows carry a registry_id; which copy of the master list of government bodies (BetaNYC/ny-gov-web-registry) is loaded and which row ids it lacks; when the registry was generated and where this copy came from (bundled or refreshed from GitHub Pages); unmapped platform strings; and the harvested index's size and last harvest date. index_status says how old the index is, whether automatic updates are on (and if not, which setting turned them off), and what the last update check found.",
+    description: "Registry row counts by status, tier and platform family, and how many carry a registry_id; which copy of the master list of government bodies (BetaNYC/ny-gov-web-registry) is loaded and which row ids it lacks; when the registry was generated and where this copy came from (bundled or refreshed from GitHub Pages); unmapped platform strings; and the harvested index's size and last harvest date. index_status says how old the index is, whether automatic updates are on, and what the last update check found.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
@@ -296,6 +296,7 @@ const DOMAIN_TOOLS = [
         dataset: { type: "string", description: "dataset_id, Socrata 4x4, ArcGIS item id or URL" },
         column: { type: "string", description: "Limit to one key (a field name in the dataset, or a key label like 'BBL')" },
         limit_per_key: { type: "integer", minimum: 1, maximum: 50, description: "Datasets listed per key. Default 10" },
+        offset: { type: "integer", minimum: 0, description: "Skip this many per key (next_offset)" },
       },
       required: ["dataset"],
     },
@@ -304,7 +305,7 @@ const DOMAIN_TOOLS = [
     name: "whats_new",
     annotations: { title: "What's new on the portals" },
     description:
-      "Datasets added, changed or removed in the index since a date, and datasets whose portal says they were updated since then. Optional portal filter. " +
+      "Datasets added, changed or removed in the index since a date, and datasets whose portal says they were updated since then. " +
       "For changes to this server itself (new tools, fixes, corrections), use whats_changed instead.",
     inputSchema: {
       type: "object",
@@ -313,6 +314,7 @@ const DOMAIN_TOOLS = [
         since: { type: "string", description: "YYYY-MM-DD" },
         portal: { type: "string", description: "source_id, registry_id (every site of that government) or part of a portal name" },
         limit: { type: "integer", minimum: 1, maximum: 200, description: "Most rows in each list. Default 50" },
+        offset: { type: "integer", minimum: 0, description: "Skip this many rows in each list (next_offset)" },
       },
       required: ["since"],
     },
@@ -385,8 +387,8 @@ const ARG_SHAPES = {
   },
   list_topics: { portal: z.string().optional() },
   get_dataset_columns: { dataset: z.string().min(1), standard: z.enum(STANDARDS).optional(), limit: z.number().int().min(1).max(COLUMNS_MAX).optional(), offset: z.number().int().min(0).optional() },
-  find_joinable: { dataset: z.string().min(1), column: z.string().optional(), limit_per_key: z.number().int().min(1).max(50).optional() },
-  whats_new: { since: z.string(), portal: z.string().optional(), limit: z.number().int().min(1).max(200).optional() },
+  find_joinable: { dataset: z.string().min(1), column: z.string().optional(), limit_per_key: z.number().int().min(1).max(50).optional(), offset: z.number().int().min(0).optional() },
+  whats_new: { since: z.string(), portal: z.string().optional(), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional() },
 };
 
 /** Strict parse: unknown keys are rejected, naming the key and the accepted ones (same rule as nyc-311-mcp #7). */
@@ -540,9 +542,9 @@ function datasetSource(datasetId: string, opts: { asOf?: string | null; sourceUr
   if (datasetId.slice(i + 1).startsWith("hand-kept:")) return sourceFrom("hand-kept", { sourceUrl: opts.sourceUrl });
   return portalSource(datasetId.slice(0, i), opts);
 }
-/** Parts of an answer that are not catalog content: its own source blocks and the coverage list
- * of registry portals the index does not search. */
-const NOT_CATALOG = new Set(["data_source", "data_sources", "registry_source", "coverage"]);
+/** Parts of an answer that are not catalog content: its own source blocks, the coverage list of
+ * registry portals the index does not search, and whats_new's warnings (it counts those portals itself). */
+const NOT_CATALOG = new Set(["data_source", "data_sources", "registry_source", "coverage", "harvest_failed", "catalog_not_current"]);
 /**
  * Every portal whose catalog an answer draws on, with how much of the answer comes from it:
  * the portals an index function counted (countedOf: every match behind total_matches, groups,
@@ -834,7 +836,15 @@ export async function callTool(name: string, args: unknown) {
         parseToolArgs("registry_info", args);
       {
         // The registry, then the catalog of every portal whose datasets the index counts (index.datasets, portals_detail).
-        const r = { ...registryInfo(indexInfo()), index_download: downloadState(), index_status: indexStatus() };
+        const index = indexInfo();
+        const lines = (index?.portals_detail ?? []) as string[];
+        const rest = { index_download: downloadState(), index_status: indexStatus() };
+        const r = fitRows(countedOf(index) ?? { portals: new Map(), handKept: new Map() }, Math.max(1, lines.length), (n) => {
+          const shown = index && lines.length ? { ...index, portals_detail: lines.slice(0, n), ...(n < lines.length ? { portals_detail_left_out: `${lines.length - n} more portals left out ${FOR_SIZE} (portals with a failed or partial read come first). about_data with a portal catalog's topic gives its date.` } : {}) } : index;
+          // Every portal's catalog stays a source of the counts, listed or not.
+          if (index && shown !== index) Object.defineProperty(shown, COUNTED, { value: countedOf(index), enumerable: false });
+          return { ...registryInfo(shown), ...rest };
+        });
         return text(withSources(r, answerSources(r, { lead: [registrySource()] })));
       }
       case "search_datasets": {
@@ -884,13 +894,13 @@ export async function callTool(name: string, args: unknown) {
       }
       case "find_joinable": {
         const a = parseToolArgs("find_joinable", args);
-        const r = findJoinable(a.dataset, a.column, a.limit_per_key) as Record<string, any>;
+        const r = findJoinable(a.dataset, a.column, a.limit_per_key, a.offset) as Record<string, any>;
         const own = typeof r.dataset?.dataset_id === "string" ? datasetSource(r.dataset.dataset_id) : null;
         return text(withSources(r, answerSources(r, { lead: [own], also: [sourceFrom("join-keys")] })));
       }
       case "whats_new": {
         const a = parseToolArgs("whats_new", args);
-        const r = whatsNew(a.since, a.portal, a.limit);
+        const r = whatsNew(a.since, a.portal, a.limit, a.offset);
         return text(withSources(r, answerSources(r, { whenEmpty: sourceFrom("coverage") })));
       }
       default:
