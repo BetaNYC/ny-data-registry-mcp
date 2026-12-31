@@ -8,7 +8,8 @@
  * - Verifies both SHA-256 sums (the .gz and the unzipped .sqlite; from the manifest, or else
  *   from the release's SHA256SUMS) and the schema version before installing. An unverified
  *   file is never installed, and the installed index is not touched until the new one passes.
- * - Writes to `<index>.part` and renames, so a half-finished download is never read.
+ * - Writes to a `<index>.<id>.part` of its own and renames, so a half-finished download is never
+ *   read and two downloads at once cannot mix.
  * - If the rename fails because another process has the index open (Windows: EBUSY or EPERM,
  *   see `SWAP_BLOCKED`), the verified file waits as `<index>.next` and is installed the next
  *   time the index is opened with nothing holding it (`installPendingIndex`).
@@ -18,10 +19,10 @@
  * - Off when NY_DATA_INDEX_AUTO_DOWNLOAD=0, and in offline mode (NY_DATA_OFFLINE=1),
  *   except for a loopback URL, which is how the tests serve a fixture release.
  */
-import { createHash } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, createWriteStream, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, createWriteStream, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
@@ -123,56 +124,72 @@ function safeUnlink(p: string): void {
   }
 }
 
-/** Whose lock this is: "<pid> <host>". */
-const lockOwner = () => `${process.pid} ${hostname()}`;
+/** Whose lock this is: "<pid> <host> <this run>". The last part is new each time a process starts. */
+const RUN = randomUUID();
+const LOCK_OWNER = `${process.pid} ${hostname()} ${RUN}`;
 
-/** The lock's text when its owner is gone, else null. The owner is gone when the lock names a process on
- * this machine that no longer runs (it was killed mid-download, #66), or when the lock is older than any
- * download can take, which covers one from another machine or container and one with no name in it. */
-function abandoned(lock: string): string | null {
+/**
+ * Whether the lock's owner is gone: the lock names a process on this machine that no longer runs
+ * (it was killed mid-download, #66), or it is older than any download can take, which covers one
+ * from another machine and one with no name in it. A wrong answer costs a second download, never a
+ * broken index: each download writes and checks a file of its own (partPath).
+ */
+function abandoned(lock: string): boolean {
   try {
-    const owner = readFileSync(lock, "utf8");
-    if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) return owner;
-    const [, pid, host] = owner.match(/^([1-9]\d*) (.+)$/) ?? [];
-    if (!pid || host !== hostname()) return null;
+    if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) return true;
+    const [, pid, host, run] = readFileSync(lock, "utf8").match(/^([1-9]\d*) (.+) (\S+)$/) ?? [];
+    if (!pid || host !== hostname()) return false;
+    // Our own pid from an earlier run, as when a container restarts and is pid 1 again.
+    if (Number(pid) === process.pid) return run !== RUN;
     try {
       process.kill(Number(pid), 0); // signal 0 only asks whether the process is there
-      return null;
+      return false;
     } catch (e) {
-      return (e as NodeJS.ErrnoException).code === "ESRCH" ? owner : null;
+      return (e as NodeJS.ErrnoException).code === "ESRCH";
     }
   } catch {
-    return null; // released, or unreadable for now
+    return false; // released, or unreadable for now
   }
 }
 
-/** Remove an abandoned lock. It is moved aside first and read again, so when two processes clear the same
- * one, the slower never deletes the lock the faster has just taken. */
-function clearAbandoned(lock: string, owner: string): void {
-  const aside = `${lock}.${process.pid}`;
-  try {
-    renameSync(lock, aside);
-    if (readFileSync(aside, "utf8") !== owner) linkSync(aside, lock); // a new owner's: put it back
-  } catch {
-    /* someone else cleared it, or has taken it again */
-  }
-  safeUnlink(aside);
-}
-
-/** Try to take the lock. False when a running process holds it; an abandoned one is cleared. */
+/** Try to take the lock. False when someone holds it; an abandoned one is cleared. */
 function tryLock(lock: string): boolean {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      writeFileSync(lock, lockOwner(), { flag: "wx" });
+      writeFileSync(lock, LOCK_OWNER, { flag: "wx" });
       return true;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
-    const owner = abandoned(lock);
-    if (owner === null) return false;
-    clearAbandoned(lock, owner);
+    if (!abandoned(lock)) return false;
+    safeUnlink(lock);
   }
   return false;
+}
+
+/** Give the lock back, unless someone has taken it over. */
+function unlock(lock: string): void {
+  try {
+    if (readFileSync(lock, "utf8") === LOCK_OWNER) unlinkSync(lock);
+  } catch {
+    /* already gone */
+  }
+}
+
+/** A file of this download's own, so two downloads at once can never mix. */
+const partPath = (path: string) => `${path}.${randomUUID()}.part`;
+
+/** Remove the partial files of downloads that were killed: any not written to for longer than a download can take. */
+function clearOldParts(path: string): void {
+  for (const f of readdirSync(dirname(path))) {
+    if (!f.startsWith(`${basename(path)}.`) || !/\.part(-shm|-wal)?$/.test(f)) continue;
+    const p = join(dirname(path), f);
+    try {
+      if (Date.now() - statSync(p).mtimeMs > STALE_LOCK_MS) unlinkSync(p);
+    } catch {
+      /* already gone, or in use */
+    }
+  }
 }
 
 /** Take the lock, or wait for whoever holds it to finish. Returns false if the index appeared meanwhile. */
@@ -184,7 +201,7 @@ async function acquireLock(lock: string, target: string, waitMs: number): Promis
     await new Promise((r) => setTimeout(r, 500));
   }
   if (!existsSync(target)) return true;
-  safeUnlink(lock); // the holder finished just before we took it
+  unlock(lock); // the holder finished just before we took it
   return false;
 }
 
@@ -330,7 +347,7 @@ export async function downloadIndex(
 
   mkdirSync(dirname(path), { recursive: true });
   const lock = `${path}.lock`;
-  const part = `${path}.part`;
+  const part = partPath(path);
   if (opts.force) {
     // Replacing: the index exists, so there is nothing to wait for. One process at a time.
     if (!tryLock(lock)) {
@@ -340,6 +357,7 @@ export async function downloadIndex(
   } else if (!(await acquireLock(lock, path, opts.lockWaitMs ?? 120_000))) {
     return { path, bytes: statSync(path).size, skipped: true };
   }
+  clearOldParts(path);
   const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
   const deadline = Date.now() + DOWNLOAD_TIMEOUT_MS;
   const gzName = basename(new URL(url).pathname);
@@ -360,7 +378,6 @@ export async function downloadIndex(
     if (!res.body) throw new DownloadError(`empty response for ${url}`);
     const gz = meter(MAX_COMPRESSED_BYTES, "the download");
     const raw = meter(MAX_UNZIPPED_BYTES, "the unzipped index");
-    safeUnlink(part);
     await pipeline(Readable.fromWeb(res.body as never), gz.stream, createGunzip(), raw.stream, createWriteStream(part), { signal });
 
     const from = opts.expect ? "index.json" : "SHA256SUMS";
@@ -410,7 +427,8 @@ export async function downloadIndex(
     return { path, bytes: raw.bytes(), sqlite_sha256: dbSum, last_harvest: lastHarvest, note };
   } finally {
     // The schema check opens the .part file, and SQLite leaves WAL side files beside it.
-    for (const f of [part, `${part}-shm`, `${part}-wal`, lock]) safeUnlink(f);
+    for (const f of [part, `${part}-shm`, `${part}-wal`]) safeUnlink(f);
+    unlock(lock);
   }
 }
 
