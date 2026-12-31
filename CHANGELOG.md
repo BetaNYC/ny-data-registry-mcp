@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The nightly harvest failed on 2026-12-30 because a test stopped a server in the middle of its first download and
   left such a lock in the harvest's folder. That test now runs offline. The published index was not affected.
 
+### Security
+
+- `cross-spawn` and `hono`, which come with the MCP SDK, are updated to versions with no known warnings. This server
+  runs over stdio and loads neither. The `zod` warning stays: its fix is a new major version, and it is about
+  size-limited lists, which no argument of this server is.
+
 ## [0.6.0] — 2026-12-29
 
 Moves to BetaNYC's shared module 1.8.0.
