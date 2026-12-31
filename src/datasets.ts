@@ -125,21 +125,23 @@ const MIN_FIT_BYTES = 8_000;
 
 /**
  * For the answers that are lists (whats_new, find_joinable, registry_info; #55): the answer with the
- * most rows, `most` or fewer, that fits the same budget as a search, its sources included. `build(n,
- * limit)` makes the answer with n rows in each list and says what it left out; `limit` is the size
- * its words may name. One row stays however large it is.
+ * most rows, `most` or fewer, that fits the same budget as a search, its sources included. `build(n)`
+ * makes the answer with n rows in each list and says what it left out. One row stays however large it is.
  */
-export function fitRows<T>(counted: Counted, most: number, build: (n: number, limit: number) => T): T {
-  const reserve = sourcesBytes(counted);
-  // 250: these answers lead with a source of their own (a dataset, the registry), which can be longer than the one measured.
-  const room = Math.max(RESPONSE_BUDGET_BYTES - reserve - 250, MIN_FIT_BYTES);
-  let n = most;
-  const limit = Math.max(RESPONSE_BUDGET_BYTES, room + reserve + 250);
-  let out = build(n, limit);
-  while (n > 1 && byteSize(out) > room) out = build(--n, limit);
-  return out;
+export function fitRows<T>(counted: Counted, most: number, build: (n: number) => T): T {
+  // 700: these answers lead with a source of their own (a dataset, the registry), which can be longer than the
+  // one measured: a longer name and link, and a note when its portal is not in the published list.
+  const room = RESPONSE_BUDGET_BYTES - sourcesBytes(counted) - 700;
+  const all = build(most);
+  if (most <= 1 || byteSize(all) <= room) return all;
+  let best = 1;
+  for (let lo = 2, hi = most - 1; lo <= hi; ) {
+    const mid = (lo + hi) >> 1;
+    if (byteSize(build(mid)) <= room) lo = (best = mid) + 1;
+    else hi = mid - 1;
+  }
+  return build(best);
 }
-
 /** SQL: 1 when a native id (or the part of a dataset id after the portal) is a hand-kept entry. */
 const HAND_KEPT_SQL = (col: string) => `(${col} LIKE 'hand-kept:%')`;
 
@@ -270,6 +272,8 @@ export type Detail = (typeof DETAIL)[number];
 export const RANK_POOL_MAX = 5000;
 /** Target ceiling for one search_datasets answer, in bytes of the JSON text the tool returns. */
 export const RESPONSE_BUDGET_BYTES = 20_000;
+/** Said by an answer fitRows cut. */
+export const FOR_SIZE = `to keep the answer to about ${RESPONSE_BUDGET_BYTES} bytes`;
 /** This search's room for everything but its sources, and the whole answer's limit as its notes
  * say it (both set at the start of each search; see setSourcesBytes). */
 let fitBudget = RESPONSE_BUDGET_BYTES;
@@ -958,7 +962,8 @@ export function findJoinable(ref: string, column?: string, limitPerKey = 10, off
   const all = countedFrom(counted, [own]);
   const most = Math.max(1, ...groups.map((g) => g.rows.length));
   const allPortals = Math.max(1, ...groups.map((g) => g.byPortal.length));
-  const answer = ([n, portals]: [number, number], limit: number) => {
+  const answer = ([n, portals]: [number, number]) => {
+    const next = groups.some((g) => g.total > offset + n) ? offset + n : null;
     const cut = n < most || portals < allPortals;
     return {
       dataset: summary(r),
@@ -979,9 +984,9 @@ export function findJoinable(ref: string, column?: string, limitPerKey = 10, off
           top: shown,
         };
       }),
-      next_offset: groups.some((g) => g.total > offset + n) ? offset + n : null,
+      next_offset: next,
       ...(cut
-        ? { size_note: `Cut to ${n} dataset(s)${portals < allPortals ? ` and ${portals} portal(s)` : ""} per key to keep the answer under ${limit} bytes. offset: ${offset + n} gets the next datasets.${groups.length > 1 ? ` Give one key as column, such as ${JSON.stringify(groups[0].k.key_label)}, to see more of it at once.` : ""}` }
+        ? { size_note: `Cut to ${[n < most ? `${n} dataset(s)` : "", portals < allPortals ? `${portals} portal(s)` : ""].filter(Boolean).join(" and ")} per key ${FOR_SIZE}.${next === null ? "" : ` offset: ${next} gets the next datasets.`}${groups.length > 1 ? ` Give one key as column, such as ${JSON.stringify(groups[0].k.key_label)}, to see more of it at once.` : ""}` }
         : {}),
       method: "Curated key-column map (data/key-columns.json): a column counts only if its normalized field name is a listed variant of a key. Not raw name equality, and no value-overlap test; check values before joining. NYC-only keys are limited to NYC and statewide portals.",
     };
@@ -993,10 +998,10 @@ export function findJoinable(ref: string, column?: string, limitPerKey = 10, off
   for (let p = 1; p < some; p++) sizes.push([1, p]);
   for (let n = 1; n <= most; n++) sizes.push([n, some]);
   if (some < allPortals) sizes.push([most, allPortals]);
-  return markCounted(fitRows(all, sizes.length, (i, limit) => answer(sizes[i - 1], limit)), counted, [own]);
+  return markCounted(fitRows(all, sizes.length, (i) => answer(sizes[i - 1])), counted, [own]);
 }
 
-/** Most portals whats_new names in its "cannot be seen here" warnings; the rest are counted. */
+/** Most portals whats_new names in each of its two "cannot be seen here" lists; the rest are counted. */
 const WARNED_MAX = 5;
 
 export function whatsNew(since: string, portal?: string, limit = 50, offset = 0) {
@@ -1009,17 +1014,18 @@ export function whatsNew(since: string, portal?: string, limit = 50, offset = 0)
   let stale: { portal_id: string; portal: string; harvest_status: string; catalog_as_of: string | null }[] = [];
   let readBefore: { total: number; n: number | null } = { total: 0, n: 0 };
   if (portal) {
-    // The check also reads p.entity (as search_datasets' filter does), so it never says "no
-    // datasets" for a government whose portal the index does hold.
-    const why = portalNotIndexed(d, portal, portalFilter(portal, "d.portal_id", ["p.name", "p.entity"]), "say what changed on it");
+    // The government's name counts too, as in search_datasets: a place with no portal of its own
+    // ("Rensselaer County") is found only by it.
+    const names = ["p.name", "p.entity"];
+    const why = portalNotIndexed(d, portal, portalFilter(portal, "d.portal_id", names), "say what changed on it");
     if (why) return { error: why };
-    const fc = portalFilter(portal, "c.portal_id", ["p.name"]);
+    const fc = portalFilter(portal, "c.portal_id", names);
     pw = ` AND ${fc.sql}`;
-    uw = ` AND ${portalFilter(portal, "ds.portal_id", ["p.name"]).sql}`;
+    uw = ` AND ${portalFilter(portal, "ds.portal_id", names).sql}`;
     params.push(...fc.params);
     // A portal whose last harvest failed keeps its older catalog: no changes then means "could
     // not look", not "nothing changed" (bench loop 2).
-    const fp = portalFilter(portal, "p.id", ["p.name"]);
+    const fp = portalFilter(portal, "p.id", names);
     failed = d
       .prepare(
         `SELECT p.id AS portal_id, p.name AS portal, p.harvest_status AS harvest_status, p.last_harvested AS last_tried, (SELECT MAX(x.last_seen) FROM datasets x WHERE x.portal_id = p.id) AS catalog_as_of FROM portals p WHERE ${fp.sql} AND p.harvest_status IS NOT NULL AND p.harvest_status NOT IN ('ok', 'partial') ORDER BY p.id`
@@ -1081,8 +1087,10 @@ export function whatsNew(since: string, portal?: string, limit = 50, offset = 0)
   const warnedBy = d
     .prepare(`SELECT portal_id, ${HAND_KEPT_SQL("native_id")} AS hk, 1 AS n FROM datasets WHERE portal_id IN (${warned.map(() => "?").join(",")}) GROUP BY 1, 2`)
     .all(...warned) as CountRow[];
+  // One with nothing in the index (its reads always failed) is still the portal the warning names.
+  for (const id of warned) if (!warnedBy.some((r) => r.portal_id === id)) warnedBy.push({ portal_id: id, hk: 0, n: 1 });
   const counted = countedFrom(changedBy, updatedBy, warnedBy);
-  return markCounted(fitRows(counted, Math.max(1, rows.length, updated.length), (n, limitBytes) => {
+  return markCounted(fitRows(counted, Math.max(1, rows.length, updated.length), (n) => {
     const detail = rows.slice(0, n);
     const dates = updated.slice(0, n);
     const to = (shown: unknown[]) => (offset && shown.length ? `${offset + 1} to ${offset + shown.length}` : `${shown.length}`);
@@ -1095,9 +1103,9 @@ export function whatsNew(since: string, portal?: string, limit = 50, offset = 0)
     const showing =
       offset && !rows.length && !updated.length ? `offset ${offset} is past the end of both lists (${changesTotal} and ${updatedTotal} rows).`
       : !cut.length ? "Both lists are complete."
-      : `Showing the newest: ${cut.join(", ")}.` +
+      : `Showing ${offset ? "older rows" : "the newest"}: ${cut.join(", ")}.` +
         (next === null ? " These are the last rows."
-        : small ? ` Cut to ${n} rows a list to keep the answer under ${limitBytes} bytes. offset: ${next} gets the next rows; a later since date or a portal filter gives fewer.`
+        : small ? ` Cut to ${n} rows a list ${FOR_SIZE}. offset: ${next} gets the next rows; a later since date or a portal filter gives fewer.`
         : ` Raise limit (up to 200), use offset: ${next} for the next rows, use a later since date, or filter by portal for the rest.`);
     return {
       since,
@@ -1135,7 +1143,7 @@ const squeeze = (v: string) => v.replace(/\s+/g, "");
 
 /** A date argument: YYYY-MM-DD that is a real calendar day, optionally followed by a time. */
 function realDatePrefix(v: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(v) && isRealDate(v.slice(0, 10));
+  return /^\d{4}-\d{2}-\d{2}(?:T[\d:.Z+-]{0,24})?$/.test(v) && isRealDate(v.slice(0, 10));
 }
 /** The same words whats_changed uses for a date that does not exist. */
 const dateError = (name: string) => `${name} must be a real date written YYYY-MM-DD, for example 2026-11-01.`;

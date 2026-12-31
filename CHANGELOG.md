@@ -13,9 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   At their largest limits they reached 131,000, 106,000 and 27,000. Every total stays. When rows are left out, the
   answer says how many it shows and how to get the next ones.
 - `whats_new` and `find_joinable` take `offset`, and answer with `next_offset`, so every row can still be read.
-- `find_joinable` with several keys may list only the 10 portals with the most datasets for each key when the answer
-  is too long. `by_portal_left_out` says how many are missing.
-- `whats_new` names at most 5 portals whose last read failed or is too old, and counts the rest.
+- `find_joinable` may list only the portals with the most datasets for each key (10 or fewer when there are several
+  keys) when the answer is too long. `by_portal_left_out` says how many are missing.
+- `whats_new` names at most 5 portals whose last read failed and 5 whose last read is too old or partial, and counts
+  the rest. A `since` with text after the date that is not a time is refused.
 - `registry_info`'s `index.portals_detail` is one line of text per portal, any that failed first. **How to update:**
   a program that read `id`, `harvest_status`, `dataset_count` or `last_harvested` there should read them from the line.
 
@@ -23,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `whats_new` no longer calls a place's row in BetaNYC's list the official record when the index holds only
   hand-kept links for it (#56). It names the hand-kept list.
+- `whats_new` finds a portal by its government's name, as `search_datasets` does. For a place with no portal of its
+  own, such as "Rensselaer County", it said both lists were complete and showed nothing.
 - **A download that was cut off no longer blocks the next one** (#66). The lock file beside the index now names
   the process that took it. When that process is gone, the next download clears the lock and goes ahead, where it
   used to say "another process is downloading the index" for up to 15 minutes. A lock whose process is still

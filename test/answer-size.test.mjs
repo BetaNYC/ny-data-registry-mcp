@@ -16,13 +16,17 @@ const SINCE = "2000-01-01";
   const db = openDb(index);
   const run = Number(db.prepare("INSERT INTO harvest_runs(started_at) VALUES ('2026-11-05T00:00:00Z')").run().lastInsertRowid);
   const cols = ["bbl", "bin", "borough", "zipcode", "council_district", "community_district", "census_tract"];
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 100; i++) {
     const host = `data.size-${i}.ny.gov`;
     const p = portalRecord({ ...nyc, source_id: `size-portal-${i}`, portal_name: `Size test portal ${i}`, entity: `Size test agency ${i}`, url: `https://${host}/` });
     upsertPortal(db, p);
     writePortalDatasets(db, p, [0, 1, 2].map((k) => mapSocrataAsset({ resource: { id: `size-${i}-${k}`, name: `Dataset ${k} of portal ${i}, with a long title for size`, type: "dataset", data_updated_at: "2026-11-01T00:00:00Z", columns_field_name: cols, columns_name: cols, columns_datatype: cols.map(() => "Text") }, classification: {} }, host)), run, true);
-    setPortalHarvest(db, p.id, { adapter: "socrata", status: i === 39 ? "failed" : "ok", note: null, socrata_domain: host });
+    setPortalHarvest(db, p.id, { adapter: "socrata", status: i === 99 ? "failed" : "ok", note: null, socrata_domain: host });
   }
+  // A portal whose reads always failed: nothing from it is in the index.
+  const empty = portalRecord({ ...nyc, source_id: "size-empty", portal_name: "Empty test portal", entity: "Empty agency", url: "https://data.size-empty.ny.gov/" });
+  upsertPortal(db, empty);
+  setPortalHarvest(db, "size-empty", { adapter: "socrata", status: "failed", note: null });
   db.close();
 }
 process.env.NY_DATA_INDEX = index;
@@ -59,11 +63,15 @@ test("whats_new at its largest limit fits, keeps its totals, and offset reaches 
   assert.match((await call("whats_new", { since: SINCE, offset: 5000 })).showing, /offset 5000 is past the end of both lists/);
 });
 
-test("whats_new names at most 5 portals it could not look at, and counts the rest", async () => {
+test("whats_new names at most 5 portals of each kind it could not look at, and counts the rest", async () => {
   const b = await call("whats_new", { since: "2099-01-01", portal: "Size test portal" });
   assert.equal(b.harvest_failed.length, 1);
   assert.equal(b.catalog_not_current.length, 5);
-  assert.match(b.showing, /The same is true of 34 more portals/);
+  assert.match(b.showing, /The same is true of 94 more portals/);
+  const e = await call("whats_new", { since: "2099-01-01", portal: "test portal" });
+  assert.ok(e.harvest_failed.some((p) => p.portal_id === "size-empty"));
+  assert.ok(e.data_sources.flatMap((g) => g.sources).some((l) => l.includes("Empty test portal")), "a portal a warning names is a source");
+  assert.equal((await callTool("whats_new", { since: `2099-01-01T${"0".repeat(20_000)}` })).isError, true);
 });
 
 test("find_joinable at its largest limit fits, keeps its totals, and offset reaches every dataset of a key", async () => {
@@ -76,6 +84,8 @@ test("find_joinable at its largest limit fits, keeps its totals, and offset reac
     assert.match(k.by_portal_left_out, /^\d+ more portals, \d+ datasets$/);
   }
   assert.match(b.size_note, /offset: \d+ gets the next datasets/);
+  // One dataset was asked for and shown: only the portals were cut.
+  assert.match((await call("find_joinable", { dataset: "size-0-0", limit_per_key: 1 })).size_note, /^Cut to \d+ portal\(s\) per key/);
   const seen = [];
   let total;
   for (let offset = 0; offset !== null; ) {
@@ -84,15 +94,22 @@ test("find_joinable at its largest limit fits, keeps its totals, and offset reac
     seen.push(...one.keys[0].top.map((t) => t.dataset_id));
     offset = one.next_offset;
   }
+  assert.doesNotMatch((await call("find_joinable", { dataset: "size-0-0", offset: 9999 })).size_note, /gets the next/);
   assert.equal(seen.length, total);
   assert.equal(new Set(seen).size, total);
   // Every portal behind the counts is a source, listed or not.
-  assert.equal(b.data_sources.flatMap((g) => g.sources).filter((l) => l.includes("Size test portal")).length, 40);
+  assert.equal(b.data_sources.flatMap((g) => g.sources).filter((l) => l.includes("Size test portal")).length, 100);
+});
+
+test("whats_new finds a portal by its government's name too", async () => {
+  const b = await call("whats_new", { since: SINCE, portal: "Size test agency 7" });
+  assert.ok(b.data_updated_total > 0);
+  assert.ok(b.data_updated_per_portal.every((r) => r.portal.startsWith("Size test portal 7")));
 });
 
 test("registry_info fits, and lists a portal that failed first", async () => {
   const b = await call("registry_info", {});
-  assert.match(b.index.portals_detail[0], /^size-portal-39: failed, 3 datasets, last tried \d{4}-\d\d-\d\dT\d\d:\d\dZ$/);
+  assert.match(b.index.portals_detail[0], /^size-(portal-99: failed, 3|empty: failed, 0) datasets, last tried \d{4}-\d\d-\d\dT\d\d:\d\dZ$/);
   const portals = sql.prepare("SELECT COUNT(*) AS n FROM portals").get().n;
   const out = Number(/^(\d+) more portals/.exec(b.index.portals_detail_left_out ?? "0 more portals")[1]);
   assert.equal(b.index.portals_detail.length + out, portals);
