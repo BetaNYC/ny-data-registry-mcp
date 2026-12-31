@@ -84,6 +84,8 @@ test("find_joinable at its largest limit fits, keeps its totals, and offset reac
     assert.match(k.by_portal_left_out, /^\d+ more portals, \d+ datasets$/);
   }
   assert.match(b.size_note, /offset: \d+ gets the next datasets/);
+  // One dataset was asked for and shown: only the portals were cut.
+  assert.match((await call("find_joinable", { dataset: "size-0-0", limit_per_key: 1 })).size_note, /^Cut to \d+ portal\(s\) per key/);
   const seen = [];
   let total;
   for (let offset = 0; offset !== null; ) {
@@ -97,6 +99,12 @@ test("find_joinable at its largest limit fits, keeps its totals, and offset reac
   assert.equal(new Set(seen).size, total);
   // Every portal behind the counts is a source, listed or not.
   assert.equal(b.data_sources.flatMap((g) => g.sources).filter((l) => l.includes("Size test portal")).length, 100);
+});
+
+test("whats_new finds a portal by its government's name too", async () => {
+  const b = await call("whats_new", { since: SINCE, portal: "Size test agency 7" });
+  assert.ok(b.data_updated_total > 0);
+  assert.ok(b.data_updated_per_portal.every((r) => r.portal.startsWith("Size test portal 7")));
 });
 
 test("registry_info fits, and lists a portal that failed first", async () => {

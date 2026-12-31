@@ -129,12 +129,18 @@ const MIN_FIT_BYTES = 8_000;
  * makes the answer with n rows in each list and says what it left out. One row stays however large it is.
  */
 export function fitRows<T>(counted: Counted, most: number, build: (n: number) => T): T {
-  // 250: these answers lead with a source of their own (a dataset, the registry), which can be longer than the one measured.
-  const room = RESPONSE_BUDGET_BYTES - sourcesBytes(counted) - 250;
-  let n = most;
-  let out = build(n);
-  while (n > 1 && byteSize(out) > room) out = build(--n);
-  return out;
+  // 700: these answers lead with a source of their own (a dataset, the registry), which can be longer than the
+  // one measured: a longer name and link, and a note when its portal is not in the published list.
+  const room = RESPONSE_BUDGET_BYTES - sourcesBytes(counted) - 700;
+  const all = build(most);
+  if (most <= 1 || byteSize(all) <= room) return all;
+  let best = 1;
+  for (let lo = 2, hi = most - 1; lo <= hi; ) {
+    const mid = (lo + hi) >> 1;
+    if (byteSize(build(mid)) <= room) lo = (best = mid) + 1;
+    else hi = mid - 1;
+  }
+  return build(best);
 }
 /** SQL: 1 when a native id (or the part of a dataset id after the portal) is a hand-kept entry. */
 const HAND_KEPT_SQL = (col: string) => `(${col} LIKE 'hand-kept:%')`;
@@ -980,7 +986,7 @@ export function findJoinable(ref: string, column?: string, limitPerKey = 10, off
       }),
       next_offset: next,
       ...(cut
-        ? { size_note: `Cut to ${n} dataset(s)${portals < allPortals ? ` and ${portals} portal(s)` : ""} per key ${FOR_SIZE}.${next === null ? "" : ` offset: ${next} gets the next datasets.`}${groups.length > 1 ? ` Give one key as column, such as ${JSON.stringify(groups[0].k.key_label)}, to see more of it at once.` : ""}` }
+        ? { size_note: `Cut to ${[n < most ? `${n} dataset(s)` : "", portals < allPortals ? `${portals} portal(s)` : ""].filter(Boolean).join(" and ")} per key ${FOR_SIZE}.${next === null ? "" : ` offset: ${next} gets the next datasets.`}${groups.length > 1 ? ` Give one key as column, such as ${JSON.stringify(groups[0].k.key_label)}, to see more of it at once.` : ""}` }
         : {}),
       method: "Curated key-column map (data/key-columns.json): a column counts only if its normalized field name is a listed variant of a key. Not raw name equality, and no value-overlap test; check values before joining. NYC-only keys are limited to NYC and statewide portals.",
     };
@@ -1008,17 +1014,18 @@ export function whatsNew(since: string, portal?: string, limit = 50, offset = 0)
   let stale: { portal_id: string; portal: string; harvest_status: string; catalog_as_of: string | null }[] = [];
   let readBefore: { total: number; n: number | null } = { total: 0, n: 0 };
   if (portal) {
-    // The check also reads p.entity (as search_datasets' filter does), so it never says "no
-    // datasets" for a government whose portal the index does hold.
-    const why = portalNotIndexed(d, portal, portalFilter(portal, "d.portal_id", ["p.name", "p.entity"]), "say what changed on it");
+    // The government's name counts too, as in search_datasets: a place with no portal of its own
+    // ("Rensselaer County") is found only by it.
+    const names = ["p.name", "p.entity"];
+    const why = portalNotIndexed(d, portal, portalFilter(portal, "d.portal_id", names), "say what changed on it");
     if (why) return { error: why };
-    const fc = portalFilter(portal, "c.portal_id", ["p.name"]);
+    const fc = portalFilter(portal, "c.portal_id", names);
     pw = ` AND ${fc.sql}`;
-    uw = ` AND ${portalFilter(portal, "ds.portal_id", ["p.name"]).sql}`;
+    uw = ` AND ${portalFilter(portal, "ds.portal_id", names).sql}`;
     params.push(...fc.params);
     // A portal whose last harvest failed keeps its older catalog: no changes then means "could
     // not look", not "nothing changed" (bench loop 2).
-    const fp = portalFilter(portal, "p.id", ["p.name"]);
+    const fp = portalFilter(portal, "p.id", names);
     failed = d
       .prepare(
         `SELECT p.id AS portal_id, p.name AS portal, p.harvest_status AS harvest_status, p.last_harvested AS last_tried, (SELECT MAX(x.last_seen) FROM datasets x WHERE x.portal_id = p.id) AS catalog_as_of FROM portals p WHERE ${fp.sql} AND p.harvest_status IS NOT NULL AND p.harvest_status NOT IN ('ok', 'partial') ORDER BY p.id`
@@ -1096,7 +1103,7 @@ export function whatsNew(since: string, portal?: string, limit = 50, offset = 0)
     const showing =
       offset && !rows.length && !updated.length ? `offset ${offset} is past the end of both lists (${changesTotal} and ${updatedTotal} rows).`
       : !cut.length ? "Both lists are complete."
-      : `Showing the newest: ${cut.join(", ")}.` +
+      : `Showing ${offset ? "older rows" : "the newest"}: ${cut.join(", ")}.` +
         (next === null ? " These are the last rows."
         : small ? ` Cut to ${n} rows a list ${FOR_SIZE}. offset: ${next} gets the next rows; a later since date or a portal filter gives fewer.`
         : ` Raise limit (up to 200), use offset: ${next} for the next rows, use a later since date, or filter by portal for the rest.`);
