@@ -31,8 +31,8 @@ Thirteen tools, in three groups.
 | `search_datasets` | Dataset titles, descriptions, tags and **column names** across Socrata and ArcGIS portals. Filters: topic, place, portal, platform family, format (csv, geojson, shapefile, kml, api, xlsx …), updated since. One call gives the whole answer: the true number of matches, a count per portal when they don't all fit, the best rows, and a CSV file with every match. `group_by` summarizes by entity, county or platform family instead |
 | `list_topics` | The 24 shared topics, with how many datasets and portals each has, and the share of datasets with a topic. Filter: portal |
 | `get_dataset_columns` | Fields and types (100 columns by default; `limit` up to 500 and `offset` page through the rest), every distribution (format + URL), license, publisher, extent, and per-field provenance. With `standard`, the dataset's description as Croissant or DCAT-US instead |
-| `find_joinable` | Datasets sharing a join key (BBL, BIN, borough, community district, council district, census tract, SWIS, FIPS, ZIP), from a curated key-column map, not raw name equality |
-| `whats_new` | Datasets added, changed or removed since a date |
+| `find_joinable` | Datasets sharing a join key (BBL, BIN, borough, community district, council district, census tract, SWIS, FIPS, ZIP), from a curated key-column map, not raw name equality. Long answers are cut to about 20 KB; `offset` gets the next rows |
+| `whats_new` | Datasets added, changed or removed since a date. Long answers are cut to about 20 KB; `offset` gets the next rows |
 
 **About this server** (the three tools BetaNYC is adding to each of its MCP servers; no index needed):
 

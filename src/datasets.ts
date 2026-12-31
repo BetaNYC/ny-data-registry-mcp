@@ -98,7 +98,7 @@ type CountRow = { portal_id: string; hk: number; n: number };
 export function countedOf(v: unknown): Counted | undefined {
   return v && typeof v === "object" ? ((v as Record<symbol, unknown>)[COUNTED] as Counted | undefined) : undefined;
 }
-function countedFrom(...lists: CountRow[][]): Counted {
+export function countedFrom(...lists: CountRow[][]): Counted {
   const c: Counted = { portals: new Map(), handKept: new Map() };
   for (const r of lists.flat()) {
     const m = Number(r.hk) ? c.handKept : c.portals;
@@ -123,6 +123,23 @@ export function setSourcesBytes(fn: (c: Counted) => number): void {
 }
 const MIN_FIT_BYTES = 8_000;
 
+/**
+ * For the answers that are lists (whats_new, find_joinable, registry_info; #55): the answer with the
+ * most rows, `most` or fewer, that fits the same budget as a search, its sources included. `build(n,
+ * limit)` makes the answer with n rows in each list and says what it left out; `limit` is the size
+ * its words may name. One row stays however large it is.
+ */
+export function fitRows<T>(counted: Counted, most: number, build: (n: number, limit: number) => T): T {
+  const reserve = sourcesBytes(counted);
+  // 250: these answers lead with a source of their own (a dataset, the registry), which can be longer than the one measured.
+  const room = Math.max(RESPONSE_BUDGET_BYTES - reserve - 250, MIN_FIT_BYTES);
+  let n = most;
+  const limit = Math.max(RESPONSE_BUDGET_BYTES, room + reserve + 250);
+  let out = build(n, limit);
+  while (n > 1 && byteSize(out) > room) out = build(--n, limit);
+  return out;
+}
+
 /** SQL: 1 when a native id (or the part of a dataset id after the portal) is a hand-kept entry. */
 const HAND_KEPT_SQL = (col: string) => `(${col} LIKE 'hand-kept:%')`;
 
@@ -131,10 +148,12 @@ export function indexInfo(): Record<string, unknown> | null {
     const d = db();
     const meta = Object.fromEntries((d.prepare("SELECT key, value FROM meta").all() as { key: string; value: string }[]).map((r) => [r.key, r.value]));
     const n = d.prepare("SELECT (SELECT COUNT(*) FROM datasets WHERE removed_at IS NULL) AS datasets, (SELECT COUNT(*) FROM dataset_columns) AS columns, (SELECT COUNT(*) FROM portals WHERE harvest_status IN ('ok','partial')) AS portals").get() as Record<string, number>;
-    const byPortal = d.prepare("SELECT id, harvest_status, dataset_count, last_harvested FROM portals WHERE harvest_status IS NOT NULL ORDER BY id").all();
+    const byPortal = d.prepare("SELECT id, harvest_status, dataset_count, last_harvested FROM portals WHERE harvest_status IS NOT NULL ORDER BY harvest_status = 'ok', id").all() as { id: string; harvest_status: string; dataset_count: number | null; last_harvested: string | null }[];
+    // One line per portal, any that did not read well first (#55).
+    const line = (p: (typeof byPortal)[number]) => `${p.id}: ${p.harvest_status}, ${p.dataset_count ?? 0} datasets, last tried ${p.last_harvested ? `${p.last_harvested.slice(0, 16)}Z` : "never"}`;
     const counted = d.prepare(`SELECT portal_id, ${HAND_KEPT_SQL("native_id")} AS hk, COUNT(*) AS n FROM datasets WHERE removed_at IS NULL GROUP BY 1, 2`).all() as CountRow[];
     return markCounted(
-      { path: indexPath(), bytes: statSync(indexPath()).size, last_harvest: meta.last_harvest ?? null, registry_generated_at_harvest: meta.registry_generated ?? null, ...n, portals_detail: byPortal },
+      { path: indexPath(), bytes: statSync(indexPath()).size, last_harvest: meta.last_harvest ?? null, registry_generated_at_harvest: meta.registry_generated ?? null, ...n, portals_detail: byPortal.map(line) },
       counted,
     );
   } catch (e) {
@@ -902,7 +921,7 @@ export function datasetStandard(ref: string, standard: Standard) {
   };
 }
 
-export function findJoinable(ref: string, column?: string, limitPerKey = 10) {
+export function findJoinable(ref: string, column?: string, limitPerKey = 10, offset = 0) {
   const r = findDataset(ref);
   if (!r) return { error: `no dataset '${echo(ref)}' in the index. Use search_datasets to find its dataset_id.` };
   const d = db();
@@ -917,36 +936,70 @@ export function findJoinable(ref: string, column?: string, limitPerKey = 10) {
   const scopeOf = (label: string) =>
     (d.prepare("SELECT key_scope FROM dataset_columns WHERE key_label = ? AND key_scope IS NOT NULL LIMIT 1").get(label) as { key_scope: string } | undefined)?.key_scope;
   const nycOnly = "AND NOT (p.place_scope IN ('county','city','regional') AND COALESCE(p.place_city, '') != 'New York City')";
+  const counted: CountRow[] = [];
   const groups = keys.map((k) => {
     const sc = scopeOf(k.key_label) === "nyc" ? nycOnly : "";
     const base = `FROM dataset_columns c JOIN datasets ds ON ds.id = c.dataset_id JOIN portals p ON p.id = ds.portal_id WHERE c.key_label = ? AND c.dataset_id != ? AND ds.removed_at IS NULL ${sc}`;
     const total = (d.prepare(`SELECT COUNT(DISTINCT c.dataset_id) AS n ${base}`).get(k.key_label, r.id) as { n: number }).n;
-    const byPortal = (d.prepare(`SELECT ds.portal_id, COUNT(DISTINCT c.dataset_id) AS n ${base} GROUP BY ds.portal_id ORDER BY n DESC`).all(k.key_label, r.id) as { portal_id: string; n: number }[]).map(
+    const byPortal = (d.prepare(`SELECT ds.portal_id, COUNT(DISTINCT c.dataset_id) AS n ${base} GROUP BY ds.portal_id ORDER BY n DESC, ds.portal_id`).all(k.key_label, r.id) as { portal_id: string; n: number }[]).map(
       (x) => ({ portal_id: x.portal_id, ...ridField(x.portal_id), n: x.n })
     );
+    counted.push(...byPortal.map((x) => ({ portal_id: x.portal_id, hk: 0, n: x.n })));
     const top = d
-      .prepare(`${SELECT_DS} WHERE d.removed_at IS NULL AND d.id != ? AND d.id IN (SELECT c.dataset_id ${base.replace("c.dataset_id != ?", "1 = 1")}) ORDER BY (d.portal_id = ?) DESC, COALESCE(d.views, 0) DESC LIMIT ?`)
-      .all(r.id, k.key_label, r.portal_id, limitPerKey) as unknown as DatasetRow[];
-    return {
-      key: k.key_label,
-      your_column: k.field,
-      datasets_sharing_key: total,
-      by_portal: byPortal,
-      showing: total > top.length ? `Showing ${top.length} of ${total}. Raise limit_per_key (up to 50), or use search_datasets with the key's name to see more.` : `Showing all ${total}.`,
-      top: top.map((t) => {
-        const f = d.prepare("SELECT field FROM dataset_columns WHERE dataset_id = ? AND key_label = ? LIMIT 1").get(t.id, k.key_label) as { field: string };
-        return { dataset_id: t.id, name: t.name, portal: t.portal_name, their_column: f?.field, views: t.views, url: t.permalink };
-      }),
-    };
+      .prepare(`${SELECT_DS} WHERE d.removed_at IS NULL AND d.id != ? AND d.id IN (SELECT c.dataset_id ${base.replace("c.dataset_id != ?", "1 = 1")}) ORDER BY (d.portal_id = ?) DESC, COALESCE(d.views, 0) DESC, d.id LIMIT ? OFFSET ?`)
+      .all(r.id, k.key_label, r.portal_id, limitPerKey, offset) as unknown as DatasetRow[];
+    const rows = top.map((t) => {
+      const f = d.prepare("SELECT field FROM dataset_columns WHERE dataset_id = ? AND key_label = ? LIMIT 1").get(t.id, k.key_label) as { field: string };
+      return { dataset_id: t.id, name: t.name, portal: t.portal_name, their_column: f?.field, views: t.views, url: t.permalink };
+    });
+    return { k, total, byPortal, rows };
   });
-  return {
-    dataset: summary(r),
-    keys: groups,
-    method: "Curated key-column map (data/key-columns.json): a column counts only if its normalized field name is a listed variant of a key. Not raw name equality, and no value-overlap test; check values before joining. NYC-only keys are limited to NYC and statewide portals.",
+  const own: CountRow = { portal_id: r.portal_id, hk: r.native_id.startsWith("hand-kept:") ? 1 : 0, n: 1 };
+  const all = countedFrom(counted, [own]);
+  const most = Math.max(1, ...groups.map((g) => g.rows.length));
+  const allPortals = Math.max(1, ...groups.map((g) => g.byPortal.length));
+  const answer = ([n, portals]: [number, number], limit: number) => {
+    const cut = n < most || portals < allPortals;
+    return {
+      dataset: summary(r),
+      keys: groups.map((g) => {
+        const shown = g.rows.slice(0, n);
+        const out = g.byPortal.slice(portals);
+        const to = offset + shown.length;
+        return {
+          key: g.k.key_label,
+          your_column: g.k.field,
+          datasets_sharing_key: g.total,
+          by_portal: g.byPortal.slice(0, portals),
+          ...(out.length ? { by_portal_left_out: `${out.length} more portals, ${out.reduce((a, x) => a + x.n, 0)} datasets` } : {}),
+          showing:
+            offset && !shown.length ? `offset ${offset} is past the last of ${g.total}.`
+            : !offset && to >= g.total ? `Showing all ${g.total}.`
+            : `Showing ${offset ? `${offset + 1} to ${to}` : to} of ${g.total}.${to < g.total && !cut ? ` Raise limit_per_key (up to 50), or use offset: ${offset + n} for the next ones.` : ""}`,
+          top: shown,
+        };
+      }),
+      next_offset: groups.some((g) => g.total > offset + n) ? offset + n : null,
+      ...(cut
+        ? { size_note: `Cut to ${n} dataset(s)${portals < allPortals ? ` and ${portals} portal(s)` : ""} per key to keep the answer under ${limit} bytes. offset: ${offset + n} gets the next datasets.${groups.length > 1 ? ` Give one key as column, such as ${JSON.stringify(groups[0].k.key_label)}, to see more of it at once.` : ""}` }
+        : {}),
+      method: "Curated key-column map (data/key-columns.json): a column counts only if its normalized field name is a listed variant of a key. Not raw name equality, and no value-overlap test; check values before joining. NYC-only keys are limited to NYC and statewide portals.",
+    };
   };
+  // What to try, smallest first: with several keys the long per-portal lists shrink to 10, then the
+  // rows go, and only when one row per key is still too much, the rest of the per-portal lists.
+  const some = groups.length > 1 ? Math.min(10, allPortals) : allPortals;
+  const sizes: [number, number][] = [];
+  for (let p = 1; p < some; p++) sizes.push([1, p]);
+  for (let n = 1; n <= most; n++) sizes.push([n, some]);
+  if (some < allPortals) sizes.push([most, allPortals]);
+  return markCounted(fitRows(all, sizes.length, (i, limit) => answer(sizes[i - 1], limit)), counted, [own]);
 }
 
-export function whatsNew(since: string, portal?: string, limit = 50) {
+/** Most portals whats_new names in its "cannot be seen here" warnings; the rest are counted. */
+const WARNED_MAX = 5;
+
+export function whatsNew(since: string, portal?: string, limit = 50, offset = 0) {
   const d = db();
   if (!realDatePrefix(since)) return { error: dateError("since") };
   const params: string[] = [since];
@@ -986,31 +1039,28 @@ export function whatsNew(since: string, portal?: string, limit = 50) {
   }
   const counts = d.prepare(`SELECT c.change, COUNT(*) AS n FROM changes c JOIN portals p ON p.id = c.portal_id WHERE c.at >= ?${pw} GROUP BY c.change`).all(...params);
   const rows = d
-    .prepare(`SELECT c.change, c.at, c.dataset_id, ds.name, p.name AS portal, ds.permalink, ds.updated_at FROM changes c JOIN datasets ds ON ds.id = c.dataset_id JOIN portals p ON p.id = c.portal_id WHERE c.at >= ?${pw} ORDER BY c.at DESC, c.change LIMIT ?`)
-    .all(...params, String(limit));
+    .prepare(`SELECT c.change, c.at, c.dataset_id, ds.name, p.name AS portal, ds.permalink, ds.updated_at FROM changes c JOIN datasets ds ON ds.id = c.dataset_id JOIN portals p ON p.id = c.portal_id WHERE c.at >= ?${pw} ORDER BY c.at DESC, c.change, c.dataset_id LIMIT ? OFFSET ?`)
+    .all(...params, String(limit), String(offset));
   const firstRun = (d.prepare("SELECT MIN(started_at) AS s FROM harvest_runs").get() as { s: string | null }).s;
   const updatedFrom = `FROM datasets ds JOIN portals p ON p.id = ds.portal_id WHERE ds.removed_at IS NULL AND ds.updated_at >= ?${uw}`;
   const updated = d
-    .prepare(`SELECT ds.id AS dataset_id, ds.name, p.name AS portal, ds.updated_at, ds.permalink ${updatedFrom} ORDER BY ds.updated_at DESC LIMIT ?`)
-    .all(...params, String(limit));
+    .prepare(`SELECT ds.id AS dataset_id, ds.name, p.name AS portal, ds.updated_at, ds.permalink ${updatedFrom} ORDER BY ds.updated_at DESC, ds.id LIMIT ? OFFSET ?`)
+    .all(...params, String(limit), String(offset));
   const updatedTotal = (d.prepare(`SELECT COUNT(*) AS n ${updatedFrom}`).get(...params) as { n: number }).n;
   const changesTotal = (counts as { n: number }[]).reduce((a, c) => a + c.n, 0);
   const changedBy = d
     .prepare(`SELECT c.portal_id AS portal_id, ${HAND_KEPT_SQL("substr(c.dataset_id, instr(c.dataset_id, ':') + 1)")} AS hk, COUNT(*) AS n FROM changes c JOIN portals p ON p.id = c.portal_id WHERE c.at >= ?${pw} GROUP BY 1, 2`)
     .all(...params) as CountRow[];
   const updatedBy = d.prepare(`SELECT ds.portal_id AS portal_id, ${HAND_KEPT_SQL("ds.native_id")} AS hk, COUNT(*) AS n ${updatedFrom} GROUP BY 1, 2`).all(...params) as CountRow[];
-  const cut = [
-    changesTotal > rows.length ? `index_change_detail ${rows.length} of ${changesTotal}` : "",
-    updatedTotal > updated.length ? `data_updated_per_portal ${updated.length} of ${updatedTotal}` : "",
-  ].filter(Boolean);
   const failedNote = failed
+    .slice(0, WARNED_MAX)
     .map(
       (f) =>
         `The last harvest of ${f.portal} (${f.portal_id}) ${f.harvest_status === "failed" ? "failed" : `failed (status ${f.harvest_status})`}${f.last_tried ? ` on ${f.last_tried.slice(0, 10)}` : ""}; its catalog in the index was last read ${f.catalog_as_of ? f.catalog_as_of.slice(0, 10) : "at an unknown date"}, so changes on it after that cannot be seen here. An empty list for it does not mean nothing changed.`
     )
     .join(" ");
   const staleNote = [
-    ...stale.map((f) => {
+    ...stale.slice(0, WARNED_MAX).map((f) => {
       const day = f.catalog_as_of ? f.catalog_as_of.slice(0, 10) : "an unknown date";
       const before = !f.catalog_as_of || f.catalog_as_of < since;
       return f.harvest_status === "partial"
@@ -1023,24 +1073,48 @@ export function whatsNew(since: string, portal?: string, limit = 50) {
   ]
     .filter(Boolean)
     .join(" ");
-  const warn = [failedNote, staleNote].filter(Boolean).join(" ");
-  const showing = cut.length
-    ? `Showing the newest: ${cut.join(", ")}. Raise limit (up to 200), use a later since date, or filter by portal for the rest.`
-    : "Both lists are complete.";
-  return markCounted({
-    since,
-    showing: warn ? `${warn} ${showing}` : showing,
-    ...(failed.length ? { harvest_failed: failed } : {}),
-    ...(stale.length ? { catalog_not_current: stale } : {}),
-    data_updated_total: updatedTotal,
-    index_changes: counts,
-    index_change_detail: rows,
-    data_updated_per_portal: updated,
-    note:
-      firstRun && since < firstRun.slice(0, 10)
-        ? `The index's first harvest was ${firstRun.slice(0, 10)}. 'added' before that date means 'first indexed', not 'newly published'. data_updated_per_portal uses each portal's own updated date.`
-        : "index_changes compares harvests. data_updated_per_portal uses each portal's own updated date.",
-  }, changedBy, updatedBy);
+  const unsaid = Math.max(0, failed.length - WARNED_MAX) + Math.max(0, stale.length - WARNED_MAX);
+  const warn = [failedNote, staleNote, unsaid ? `The same is true of ${unsaid} more portals this filter matches, which are not listed (registry_info lists each portal's date).` : ""].filter(Boolean).join(" ");
+  // A portal the warnings are about is a source too, by what the index holds from it: a place with only
+  // hand-kept links has no catalog to call the official record (#56).
+  const warned = [...failed, ...stale].map((p) => p.portal_id);
+  const warnedBy = d
+    .prepare(`SELECT portal_id, ${HAND_KEPT_SQL("native_id")} AS hk, 1 AS n FROM datasets WHERE portal_id IN (${warned.map(() => "?").join(",")}) GROUP BY 1, 2`)
+    .all(...warned) as CountRow[];
+  const counted = countedFrom(changedBy, updatedBy, warnedBy);
+  return markCounted(fitRows(counted, Math.max(1, rows.length, updated.length), (n, limitBytes) => {
+    const detail = rows.slice(0, n);
+    const dates = updated.slice(0, n);
+    const to = (shown: unknown[]) => (offset && shown.length ? `${offset + 1} to ${offset + shown.length}` : `${shown.length}`);
+    const cut = [
+      changesTotal > detail.length ? `index_change_detail ${to(detail)} of ${changesTotal}` : "",
+      updatedTotal > dates.length ? `data_updated_per_portal ${to(dates)} of ${updatedTotal}` : "",
+    ].filter(Boolean);
+    const next = changesTotal > offset + detail.length || updatedTotal > offset + dates.length ? offset + n : null;
+    const small = n < Math.max(rows.length, updated.length);
+    const showing =
+      offset && !rows.length && !updated.length ? `offset ${offset} is past the end of both lists (${changesTotal} and ${updatedTotal} rows).`
+      : !cut.length ? "Both lists are complete."
+      : `Showing the newest: ${cut.join(", ")}.` +
+        (next === null ? " These are the last rows."
+        : small ? ` Cut to ${n} rows a list to keep the answer under ${limitBytes} bytes. offset: ${next} gets the next rows; a later since date or a portal filter gives fewer.`
+        : ` Raise limit (up to 200), use offset: ${next} for the next rows, use a later since date, or filter by portal for the rest.`);
+    return {
+      since,
+      showing: warn ? `${warn} ${showing}` : showing,
+      ...(failed.length ? { harvest_failed: failed.slice(0, WARNED_MAX) } : {}),
+      ...(stale.length ? { catalog_not_current: stale.slice(0, WARNED_MAX) } : {}),
+      data_updated_total: updatedTotal,
+      index_changes: counts,
+      next_offset: next,
+      index_change_detail: detail,
+      data_updated_per_portal: dates,
+      note:
+        firstRun && since < firstRun.slice(0, 10)
+          ? `The index's first harvest was ${firstRun.slice(0, 10)}. 'added' before that date means 'first indexed', not 'newly published'. data_updated_per_portal uses each portal's own updated date.`
+          : "index_changes compares harvests. data_updated_per_portal uses each portal's own updated date.",
+    };
+  }), changedBy, updatedBy, warnedBy);
 }
 
 /**

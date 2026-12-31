@@ -44,8 +44,8 @@ test("whats_changed and whats_new describe different things, and say so", () => 
   assert.match(changed, /^What has changed in this server/);
   assert.match(neu, /^Datasets added, changed or removed in the index since a date/);
   assert.match(neu, /For changes to this server itself \(new tools, fixes, corrections\), use whats_changed instead\./);
-  // whats_new keeps its inputs.
-  assert.deepEqual(Object.keys(TOOLS.find((t) => t.name === "whats_new").inputSchema.properties), ["since", "portal", "limit"]);
+  // whats_new keeps its inputs (offset since 0.7.0).
+  assert.deepEqual(Object.keys(TOOLS.find((t) => t.name === "whats_new").inputSchema.properties), ["since", "portal", "limit", "offset"]);
 });
 
 test("whats_changed answers from this repo's WHATS-CHANGED.md, with every entry valid", async () => {

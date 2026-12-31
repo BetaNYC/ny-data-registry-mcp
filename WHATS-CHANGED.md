@@ -7,6 +7,14 @@ This page lists the changes to ny-data-registry-mcp that a reader would notice: 
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/ny-data-registry-mcp/issues).
 
+## Unreleased: Long answers stop at a sensible size
+
+- **Tags:** MCP
+- **What changed:** Three answers could be so long that an AI app cut them off or lost track of your conversation: what is new on the data portals, which datasets can be joined, and the details about BetaNYC's list. They now stop at about the same size as a dataset search. They still give the full counts, and say how to get the next rows. Also fixed: when the server's first download was cut off, for example because you closed your AI app, the next start could wait up to 15 minutes. It now starts again right away.
+- **Who it affects:** Anyone who asks what is new or what can be joined. If you wrote a program that reads `portals_detail`, the release notes say what to change.
+- **MCP version:** [ny-data-registry-mcp 0.7.0](CHANGELOG.md)
+- **More detail:** [The issue](https://github.com/BetaNYC/ny-data-registry-mcp/issues/55)
+
 ## 2026-12-29: The server can show short notes from BetaNYC
 
 - **Tags:** MCP

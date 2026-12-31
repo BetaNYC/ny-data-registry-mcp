@@ -5,10 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] — Unreleased
+
+### Changed in the answers
+
+- **`whats_new`, `find_joinable` and `registry_info` keep to about 20,000 bytes** (#55), as `search_datasets` does.
+  At their largest limits they reached 131,000, 106,000 and 27,000. Every total stays. When rows are left out, the
+  answer says how many it shows and how to get the next ones.
+- `whats_new` and `find_joinable` take `offset`, and answer with `next_offset`, so every row can still be read.
+- `find_joinable` with several keys may list only the 10 portals with the most datasets for each key when the answer
+  is too long. `by_portal_left_out` says how many are missing.
+- `whats_new` names at most 5 portals whose last read failed or is too old, and counts the rest.
+- `registry_info`'s `index.portals_detail` is one line of text per portal, any that failed first. **How to update:**
+  a program that read `id`, `harvest_status`, `dataset_count` or `last_harvested` there should read them from the line.
 
 ### Fixed
 
+- `whats_new` no longer calls a place's row in BetaNYC's list the official record when the index holds only
+  hand-kept links for it (#56). It names the hand-kept list.
 - **A download that was cut off no longer blocks the next one** (#66). The lock file beside the index now names
   the process that took it. When that process is gone, the next download clears the lock and goes ahead, where it
   used to say "another process is downloading the index" for up to 15 minutes. A lock whose process is still
