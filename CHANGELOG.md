@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `whats_new` and `find_joinable` take `offset`, and answer with `next_offset`, so every row can still be read.
 - `find_joinable` with several keys may list only the 10 portals with the most datasets for each key when the answer
   is too long. `by_portal_left_out` says how many are missing.
-- `whats_new` names at most 5 portals whose last read failed or is too old, and counts the rest.
+- `whats_new` names at most 5 portals whose last read failed and 5 whose last read is too old or partial, and counts
+  the rest. A `since` with text after the date that is not a time is refused.
 - `registry_info`'s `index.portals_detail` is one line of text per portal, any that failed first. **How to update:**
   a program that read `id`, `harvest_status`, `dataset_count` or `last_harvested` there should read them from the line.
 

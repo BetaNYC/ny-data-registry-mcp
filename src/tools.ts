@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { FAMILIES } from "./families.js";
 import { CANDIDATES_MAX, findSources, howToQuery, listSourcesForPlace, PLACE_LIST_DEFAULT, PLACE_LIST_MAX, registryInfo } from "./sources.js";
 import { checkSource } from "./check.js";
-import { COLUMNS_DEFAULT, COLUMNS_MAX, COUNTED, countedOf, datasetStandard, db, fitRows, DETAIL, EXPORT_MODE, findJoinable, getDatasetColumns, GROUP_BY, indexInfo, listTopics, MAX_LIMIT, MAX_TOP_PER_GROUP, NoIndexError, RANK_POOL_MAX, RESPONSE_BUDGET_BYTES, searchDatasets, setSourcesBytes, toolJson, whatsNew } from "./datasets.js";
+import { COLUMNS_DEFAULT, COLUMNS_MAX, COUNTED, countedOf, datasetStandard, db, fitRows, FOR_SIZE, DETAIL, EXPORT_MODE, findJoinable, getDatasetColumns, GROUP_BY, indexInfo, listTopics, MAX_LIMIT, MAX_TOP_PER_GROUP, NoIndexError, RANK_POOL_MAX, RESPONSE_BUDGET_BYTES, searchDatasets, setSourcesBytes, toolJson, whatsNew } from "./datasets.js";
 import { awaitIndex, downloadState } from "./fetchindex.js";
 import { indexExists } from "./db.js";
 import { indexStatus } from "./refresh.js";
@@ -839,8 +839,8 @@ export async function callTool(name: string, args: unknown) {
         const index = indexInfo();
         const lines = (index?.portals_detail ?? []) as string[];
         const rest = { index_download: downloadState(), index_status: indexStatus() };
-        const r = fitRows(countedOf(index) ?? { portals: new Map(), handKept: new Map() }, Math.max(1, lines.length), (n, limit) => {
-          const shown = index && lines.length ? { ...index, portals_detail: lines.slice(0, n), ...(n < lines.length ? { portals_detail_left_out: `${lines.length - n} more portals left out to keep the answer under ${limit} bytes (portals with a failed or partial read come first). about_data with a portal catalog's topic gives its date.` } : {}) } : index;
+        const r = fitRows(countedOf(index) ?? { portals: new Map(), handKept: new Map() }, Math.max(1, lines.length), (n) => {
+          const shown = index && lines.length ? { ...index, portals_detail: lines.slice(0, n), ...(n < lines.length ? { portals_detail_left_out: `${lines.length - n} more portals left out ${FOR_SIZE} (portals with a failed or partial read come first). about_data with a portal catalog's topic gives its date.` } : {}) } : index;
           // Every portal's catalog stays a source of the counts, listed or not.
           if (index && shown !== index) Object.defineProperty(shown, COUNTED, { value: countedOf(index), enumerable: false });
           return { ...registryInfo(shown), ...rest };
