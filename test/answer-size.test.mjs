@@ -119,7 +119,7 @@ test("fitRows gives the most rows that fit, and the smallest answer when none do
 });
 
 test("a since with text after the date that is not a time is refused", async () => {
-  for (const since of ["2026-11-01T+++", "2026-11-01T", "2026-11-01x"]) assert.equal((await callTool("whats_new", { since })).isError, true, since);
+  for (const since of ["2026-11-01T+++", "2026-11-01T", "2026-11-01T99:99:99", "2026-11-01x"]) assert.equal((await callTool("whats_new", { since })).isError, true, since);
   for (const since of ["2026-11-01T07:39", "2026-11-01T07:39:44.705Z", "2026-11-01T07:39:44-05:00"]) await call("whats_new", { since });
 });
 

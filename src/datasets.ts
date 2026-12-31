@@ -1145,7 +1145,7 @@ const squeeze = (v: string) => v.replace(/\s+/g, "");
 
 /** A date argument: YYYY-MM-DD that is a real calendar day, optionally followed by a time. */
 function realDatePrefix(v: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}(?:T\d{2}(?::\d{2}(?::\d{2}(?:\.\d{1,9})?)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(v) && isRealDate(v.slice(0, 10));
+  return /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(v) && isRealDate(v.slice(0, 10)) && !Number.isNaN(Date.parse(v));
 }
 /** The same words whats_changed uses for a date that does not exist. */
 const dateError = (name: string) => `${name} must be a real date written YYYY-MM-DD, for example 2026-11-01.`;
