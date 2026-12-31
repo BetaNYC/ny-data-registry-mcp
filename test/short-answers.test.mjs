@@ -12,9 +12,10 @@ const STRUCTURED_MAX = 16_000;
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 const bytes = (v) => Buffer.byteLength(typeof v === "string" ? v : JSON.stringify(v));
 
-/** The answers to these tools/call requests, in order. */
+/** The answers to these tools/call requests, in order. Offline: the server is stopped as soon as it has answered, and
+ * one stopped in the middle of its first-run index download left a lock that failed the nightly harvest (#66). */
 async function ask(calls) {
-  const p = spawn(process.execPath, [fileURLToPath(new URL("../dist/index.js", import.meta.url))], { env: { ...process.env, BETANYC_NOTICES: "off" }, stdio: ["pipe", "pipe", "ignore"] });
+  const p = spawn(process.execPath, [fileURLToPath(new URL("../dist/index.js", import.meta.url))], { env: { ...process.env, BETANYC_NOTICES: "off", NY_DATA_OFFLINE: "1", NY_DATA_INDEX_AUTO_DOWNLOAD: "0", NY_DATA_REGISTRY_REFRESH: "0" }, stdio: ["pipe", "pipe", "ignore"] });
   const send = (m) => p.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
   const got = new Map();
   try {

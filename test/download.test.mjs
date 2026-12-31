@@ -4,9 +4,10 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { readFileSync, existsSync, writeFileSync, readdirSync, mkdtempSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { readFileSync, existsSync, writeFileSync, readdirSync, mkdirSync, mkdtempSync, unlinkSync, utimesSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -33,9 +34,9 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const URL_ = `http://127.0.0.1:${server.address().port}/latest/download/ny-data-index.sqlite.gz`;
 after(() => server.close());
 
-const { downloadIndex, autoDownloadAllowed } = await import("../dist/fetchindex.js");
+const { downloadIndex, autoDownloadAllowed, readSource } = await import("../dist/fetchindex.js");
 const fresh = () => join(mkdtempSync(join(tmpdir(), "nydr-dl-")), "sub", "ny-data-index.sqlite");
-const leftovers = (p) => readdirSync(dirname(p)).filter((f) => f.includes(".part") || f.endsWith(".lock"));
+const leftovers = (p) => readdirSync(dirname(p)).filter((f) => f.includes(".part") || f.includes(".lock"));
 
 test("downloads, verifies both checksums, and installs the index", async () => {
   const p = fresh();
@@ -106,6 +107,110 @@ test("two concurrent downloads fetch the file once", async () => {
   assert.equal(hits - before, 1);
   assert.ok(a.skipped || b.skipped);
   assert.deepEqual(readFileSync(p), fixtureDb);
+});
+
+// #66: a server killed mid-download left its lock, and the nightly harvest's `download --force` failed on it.
+test("a lock left by a killed process is cleared; one held by a running process is kept", async () => {
+  const p = fresh();
+  mkdirSync(dirname(p), { recursive: true });
+  // A release that never answers, so the server is certainly mid-download when it is killed.
+  const hung = createServer(() => {});
+  await new Promise((r) => hung.listen(0, "127.0.0.1", r));
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../dist/index.js", import.meta.url))], {
+    env: { ...process.env, NY_DATA_OFFLINE: "1", NY_DATA_REGISTRY_REFRESH: "0", BETANYC_NOTICES: "off", NY_DATA_INDEX_AUTO_DOWNLOAD: "1", NY_DATA_INDEX: p, NY_DATA_INDEX_URL: `http://127.0.0.1:${hung.address().port}/ny-data-index.sqlite.gz` },
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  try {
+    for (let i = 0; i < 200 && !(existsSync(`${p}.lock`) && readFileSync(`${p}.lock`, "utf8")); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(readFileSync(`${p}.lock`, "utf8").startsWith(`${child.pid} ${hostname()} `));
+    // While it runs, its lock holds: with force, and when waiting.
+    await assert.rejects(downloadIndex({ path: p, url: URL_, force: true }), /another process is downloading/);
+    await assert.rejects(downloadIndex({ path: p, url: URL_, lockWaitMs: 0 }), /another process is downloading/);
+    assert.equal((await downloadIndex({ path: p, url: URL_, force: true, busyOk: true })).busy, true);
+    const gone = new Promise((r) => child.on("exit", r));
+    child.kill("SIGKILL");
+    await gone;
+    assert.ok(existsSync(`${p}.lock`), "the killed server left its lock");
+    await downloadIndex({ path: p, url: URL_, force: true });
+    assert.deepEqual(readFileSync(p), fixtureDb);
+    assert.deepEqual(leftovers(p), []);
+  } finally {
+    child.kill("SIGKILL");
+    hung.closeAllConnections();
+    hung.close();
+  }
+});
+
+test("a lock that names no process on this machine is kept until it is too old for any download", async () => {
+  for (const text of ["", `${process.pid} some-other-machine x`, "999999999 some-other-machine x"]) {
+    const p = fresh();
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(`${p}.lock`, text);
+    await assert.rejects(downloadIndex({ path: p, url: URL_, force: true }), /another process is downloading/, text);
+    const old = new Date(Date.now() - 16 * 60_000);
+    utimesSync(`${p}.lock`, old, old);
+    await downloadIndex({ path: p, url: URL_, force: true });
+    assert.deepEqual(leftovers(p), [], text);
+  }
+});
+
+test("a lock from an earlier process with this one's pid is cleared (a restarted container)", async () => {
+  const p = fresh();
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(`${p}.lock`, `${process.pid} ${hostname()} an-earlier-run`);
+  await downloadIndex({ path: p, url: URL_, force: true });
+  assert.deepEqual(readFileSync(p), fixtureDb);
+  assert.deepEqual(leftovers(p), []);
+});
+
+test("two downloads at once, as after a lock is wrongly cleared, never mix; old partial files are removed", async () => {
+  const p = fresh();
+  mkdirSync(dirname(p), { recursive: true });
+  const then = new Date(Date.now() - 16 * 60_000);
+  const old = [`${p}.part`, `${p}.0f0e0d0c-1111-4222-8333-444455556666.part`];
+  const theirs = [`${p}.backup.part`, `${p}-copy.part`]; // someone else's files are never touched
+  for (const f of [...old, ...theirs]) {
+    writeFileSync(f, "x");
+    utimesSync(f, then, then);
+  }
+  // A release that sends half the file, then waits.
+  let release;
+  const go = new Promise((r) => (release = r));
+  let half;
+  const halfSent = new Promise((r) => (half = r));
+  const slow = createServer((req, res) => {
+    if (req.url.endsWith("/SHA256SUMS")) return res.end(sums);
+    res.write(fixtureGz.subarray(0, fixtureGz.length >> 1), half);
+    go.then(() => res.end(fixtureGz.subarray(fixtureGz.length >> 1)));
+  });
+  await new Promise((r) => slow.listen(0, "127.0.0.1", r));
+  try {
+    const first = downloadIndex({ path: p, url: `http://127.0.0.1:${slow.address().port}/ny-data-index.sqlite.gz`, force: true });
+    await halfSent;
+    assert.deepEqual([...old, ...theirs].filter((f) => existsSync(f)), theirs);
+    for (const f of theirs) unlinkSync(f);
+    unlinkSync(`${p}.lock`); // as when another process takes this one for gone
+    await downloadIndex({ path: p, url: URL_, force: true });
+    assert.deepEqual(readFileSync(p), fixtureDb);
+    writeFileSync(`${p}.lock`, "1 another-machine another-run");
+    release();
+    await first;
+    assert.deepEqual(readFileSync(p), fixtureDb);
+    assert.deepEqual(leftovers(p), ["ny-data-index.sqlite.lock"], "the first download leaves the new owner's lock alone");
+  } finally {
+    release();
+    slow.close();
+  }
+});
+
+test("a file another process installs just after ours is never described by our record", async () => {
+  const p = fresh();
+  const { renameSync } = await import("node:fs");
+  // Between our rename and our record, another process puts a different index in place.
+  await downloadIndex({ path: p, url: URL_, rename: (from, to) => { renameSync(from, to); writeFileSync(`${p}.other`, "another release"); renameSync(`${p}.other`, to); } });
+  assert.equal(readSource(p), null);
+  await downloadIndex({ path: p, url: URL_, force: true });
+  assert.equal(readSource(p).sqlite_sha256, sha(fixtureDb));
 });
 
 test("offline mode and the opt-out both stop a real-network download", () => {
