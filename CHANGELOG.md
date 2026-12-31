@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`whats_new`, `find_joinable` and `registry_info` keep to about 20,000 bytes** (#55), as `search_datasets` does.
   At their largest limits they reached 131,000, 106,000 and 27,000. Every total stays. When rows are left out, the
-  answer says how many it shows and how to get the next ones.
+  answer says how many it shows and how to get the next ones. Every source stays named, so an answer that counts far
+  more portals than the index has today can be longer, as a search can.
 - `whats_new` and `find_joinable` take `offset`, and answer with `next_offset`, so every row can still be read.
 - `find_joinable` may list only the portals with the most datasets for each key (10 or fewer when there are several
   keys) when the answer is too long. `by_portal_left_out` says how many are missing.
