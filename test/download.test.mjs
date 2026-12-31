@@ -34,7 +34,7 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const URL_ = `http://127.0.0.1:${server.address().port}/latest/download/ny-data-index.sqlite.gz`;
 after(() => server.close());
 
-const { downloadIndex, autoDownloadAllowed } = await import("../dist/fetchindex.js");
+const { downloadIndex, autoDownloadAllowed, readSource } = await import("../dist/fetchindex.js");
 const fresh = () => join(mkdtempSync(join(tmpdir(), "nydr-dl-")), "sub", "ny-data-index.sqlite");
 const leftovers = (p) => readdirSync(dirname(p)).filter((f) => f.includes(".part") || f.includes(".lock"));
 
@@ -166,10 +166,13 @@ test("a lock from an earlier process with this one's pid is cleared (a restarted
 test("two downloads at once, as after a lock is wrongly cleared, never mix; old partial files are removed", async () => {
   const p = fresh();
   mkdirSync(dirname(p), { recursive: true });
-  const old = `${p}.killed.part`;
-  writeFileSync(old, "x");
   const then = new Date(Date.now() - 16 * 60_000);
-  utimesSync(old, then, then);
+  const old = [`${p}.part`, `${p}.0f0e0d0c-1111-4222-8333-444455556666.part`];
+  const theirs = [`${p}.backup.part`, `${p}-copy.part`]; // someone else's files are never touched
+  for (const f of [...old, ...theirs]) {
+    writeFileSync(f, "x");
+    utimesSync(f, then, then);
+  }
   // A release that sends half the file, then waits.
   let release;
   const go = new Promise((r) => (release = r));
@@ -184,7 +187,8 @@ test("two downloads at once, as after a lock is wrongly cleared, never mix; old 
   try {
     const first = downloadIndex({ path: p, url: `http://127.0.0.1:${slow.address().port}/ny-data-index.sqlite.gz`, force: true });
     await halfSent;
-    assert.equal(existsSync(old), false);
+    assert.deepEqual([...old, ...theirs].filter((f) => existsSync(f)), theirs);
+    for (const f of theirs) unlinkSync(f);
     unlinkSync(`${p}.lock`); // as when another process takes this one for gone
     await downloadIndex({ path: p, url: URL_, force: true });
     assert.deepEqual(readFileSync(p), fixtureDb);
@@ -197,6 +201,16 @@ test("two downloads at once, as after a lock is wrongly cleared, never mix; old 
     release();
     slow.close();
   }
+});
+
+test("a file another process installs just after ours is never described by our record", async () => {
+  const p = fresh();
+  const { renameSync } = await import("node:fs");
+  // Between our rename and our record, another process puts a different index in place.
+  await downloadIndex({ path: p, url: URL_, rename: (from, to) => { renameSync(from, to); writeFileSync(`${p}.other`, "another release"); renameSync(`${p}.other`, to); } });
+  assert.equal(readSource(p), null);
+  await downloadIndex({ path: p, url: URL_, force: true });
+  assert.equal(readSource(p).sqlite_sha256, sha(fixtureDb));
 });
 
 test("offline mode and the opt-out both stop a real-network download", () => {

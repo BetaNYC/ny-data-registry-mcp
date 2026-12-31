@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A download that was cut off no longer blocks the next one** (#66). The lock file beside the index now names
   the process that took it. When that process is gone, the next download clears the lock and goes ahead, where it
   used to say "another process is downloading the index" for up to 15 minutes. A lock whose process is still
-  running, or that comes from another machine, is kept until it is 15 minutes old, as before.
+  running, or that comes from another machine, is kept until it is 15 minutes old, as before (also in the
+  rare case that another program has since been given the same process number).
 - Each download writes to a partial file of its own, so two at once can never mix. Partial files left by a
-  download that was cut off are removed by a later one.
+  download that was cut off are removed by a later one, and the record of what is installed can no longer describe
+  a file another process has just put in its place.
 - The nightly harvest failed on 2026-12-30 because a test stopped a server in the middle of its first download and
   left such a lock in the harvest's folder. That test now runs offline. The published index was not affected.
 
