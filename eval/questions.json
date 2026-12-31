@@ -519,6 +519,25 @@
           }
         }
       ]
+    },
+    {
+      "id": "Q28",
+      "q": "What housing data is there across New York?",
+      "steps": [
+        {
+          "tool": "search_datasets",
+          "args": {
+            "topic": "housing"
+          },
+          "check": {
+            "min": [
+              "total_matches",
+              100
+            ]
+          }
+        }
+      ],
+      "note": "The only topic search in the set, so each night's index is checked for topics (#56)."
     }
   ]
 }
